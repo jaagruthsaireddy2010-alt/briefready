@@ -13,3 +13,10 @@
 - Built verification pipeline (`shared/verify.js`) covering V1 (quote check), V2 (numbers/dates), V3 (vague words), V4 (negation), V5 (hedging), and V6 (second-opinion downgrade helper).
 - Built code-based blocker ranking (`shared/rank.js`) and brief/checklist/question generators (`shared/buildBrief.js`).
 - Added offline Vitest unit tests covering normalising, V1–V6 rules, ranking, and brief generation.
+
+## Phase 2 — AI Providers, Verification Endpoint, and Local API Middleware
+- Added strict anti-injection prompts (`server/prompts.js`), Google Gemini caller (`server/gemini.js`), and Groq caller (`server/groq.js`).
+- Built provider fallback and V6 second-opinion verification in `server/ai.js`.
+- Created the single `/api/analyze` serverless function (`api/analyze.js`) supporting `analyze` and `reply` modes with input validation and friendly error codes.
+- Added local Vite `/api/analyze` middleware in `vite.config.js` so local dev runs the exact same handler and keeps API keys server-side only.
+- Added `vercel.json` with a 60-second function duration limit.
