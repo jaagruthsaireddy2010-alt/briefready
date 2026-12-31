@@ -4,6 +4,8 @@ import {
   verifyAnalysis,
   applySecondOpinion,
 } from '../shared/verify.js';
+import { runBasicMode } from '../shared/basicMode.js';
+import { checkRateLimit } from '../server/rateLimit.js';
 import { TOPICS } from '../shared/topics.js';
 
 describe('Verification pipeline (V1 to V6)', () => {
@@ -245,5 +247,35 @@ describe('Verification pipeline (V1 to V6)', () => {
     expect(result.points.find((p) => p.topic === 'deliverables').status).toBe('confirmed');
     expect(result.points.find((p) => p.topic === 'platform_hosting').status).toBe('not_applicable');
     expect(result.points.find((p) => p.topic === 'budget').status).toBe('missing');
+  });
+});
+
+describe('Basic mode fallback and rate limiter (W9, W12)', () => {
+  it('Basic mode NEVER marks any point confirmed and quotes exact offsets', () => {
+    const source = 'Build a modern website for my bakery quickly. Launch by 15 February.';
+    const result = runBasicMode(source);
+
+    expect(result.mode).toBe('basic');
+    expect(result.points.some((p) => p.status === 'confirmed')).toBe(false);
+    expect(result.points.some((p) => p.status === 'unclear')).toBe(true);
+    expect(result.points.some((p) => p.status === 'missing')).toBe(true);
+
+    const withQuote = result.points.find((p) => p.evidence.length > 0);
+    expect(source.slice(withQuote.evidence[0].start, withQuote.evidence[0].end)).toBe(
+      withQuote.evidence[0].quote
+    );
+  });
+
+  it('Rate limiter allows 10 requests per minute and blocks the 11th', () => {
+    const fakeReq = { headers: { 'x-forwarded-for': '203.0.113.55' } };
+    const start = 1700000000000;
+
+    for (let i = 0; i < 10; i++) {
+      expect(checkRateLimit(fakeReq, start + i * 1000).allowed).toBe(true);
+    }
+
+    const eleventh = checkRateLimit(fakeReq, start + 15000);
+    expect(eleventh.allowed).toBe(false);
+    expect(eleventh.retryAfterSeconds).toBeGreaterThan(0);
   });
 });
