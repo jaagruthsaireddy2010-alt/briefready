@@ -20,3 +20,9 @@
 - Created the single `/api/analyze` serverless function (`api/analyze.js`) supporting `analyze` and `reply` modes with input validation and friendly error codes.
 - Added local Vite `/api/analyze` middleware in `vite.config.js` so local dev runs the exact same handler and keeps API keys server-side only.
 - Added `vercel.json` with a 60-second function duration limit.
+
+## Phase 3 — Paste Screen, Results View, Point Cards, Readiness Bar, and Error Handling
+- Added browser API client (`src/api/client.js`) and `useReducer` state management (`src/state/reducer.js`).
+- Built `Header`, `InputPanel` (with 3 examples, character counter, and contact redaction), `PrivacyNotice`, `ErrorBanner`, and `Toast`.
+- Built `ReadinessBar` (topic coverage), `SourcePanel`, `PointCard` (icon + word + colour badges, quotes, and "Why?" verification notes), and `PointList` (filter chips and collapsed Blocked panel).
+- Styled responsive desktop two-column and mobile tabbed Review layouts in `src/styles.css`.
