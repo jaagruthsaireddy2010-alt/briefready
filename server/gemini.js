@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 
-// Calls Google Gemini only. Never logs prompts or API keys.
+// Calls Google Gemini directly via @google/genai. Never logs prompts or API keys.
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
@@ -17,6 +17,12 @@ function withTimeout(promise, timeoutMs) {
   return Promise.race([promise, timeoutPromise]).finally(() => {
     clearTimeout(timerId);
   });
+}
+
+function stripJsonFences(text) {
+  const trimmed = (text || '').trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  return fenced ? fenced[1].trim() : trimmed;
 }
 
 export function hasGeminiKey() {
@@ -36,8 +42,9 @@ export async function callGeminiJson({
     throw err;
   }
 
+  const apiKey = process.env.GEMINI_API_KEY.trim();
   const model = (process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim();
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY.trim() });
+  const ai = new GoogleGenAI({ apiKey });
 
   const response = await withTimeout(
     ai.models.generateContent({
@@ -52,7 +59,7 @@ export async function callGeminiJson({
     timeoutMs
   );
 
-  const rawText = typeof response?.text === 'string' ? response.text.trim() : '';
+  const rawText = typeof response?.text === 'string' ? stripJsonFences(response.text) : '';
   if (!rawText) {
     const err = new Error('Gemini returned an empty response');
     err.code = 'AI_BAD_OUTPUT';
