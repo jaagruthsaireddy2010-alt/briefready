@@ -1,0 +1,108 @@
+/* BriefReady visual theme: loaded after style.css. Looks and animations only. */
+:root {
+    --primary: #4f46e5;
+    --primary-hover: #4338ca;
+    --bg: #f5f6ff;
+    --border: #e2e4f3;
+    --radius: 16px;
+    --shadow: 0 6px 24px rgba(49, 46, 129, 0.08);
+    --grad: linear-gradient(120deg, #4f46e5, #7c3aed 55%, #0f766e);
+  }
+  
+  body {
+    background:
+      radial-gradient(900px 500px at 0% 0%, rgba(124, 58, 237, 0.12), transparent 70%),
+      radial-gradient(800px 500px at 100% 10%, rgba(20, 184, 166, 0.14), transparent 70%),
+      var(--bg);
+    background-attachment: fixed;
+  }
+  
+  /* Header */
+  .site-header {
+    border: 0;
+    background: var(--grad);
+    background-size: 200% 200%;
+    animation: br-flow 12s ease infinite;
+  }
+  .site-header .brand-title,
+  .site-header .brand-subtitle { color: #fff; }
+  .site-header .brand-mark {
+    background: #fff;
+    color: #4f46e5;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  }
+  .site-header .step-btn {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.35);
+    color: #fff;
+    opacity: 1;
+  }
+  .site-header .step-btn.step-active {
+    background: #fff;
+    border-color: #fff;
+    color: #4338ca;
+  }
+  .site-header :focus-visible { outline-color: #fff; }
+  .draft-bar { background: rgba(255, 255, 255, 0.72); }
+  
+  /* Cards */
+  .card,
+  .point-card {
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+  }
+  .point-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 14px 34px rgba(49, 46, 129, 0.15);
+  }
+  .point-selected {
+    border-color: #4f46e5;
+    box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.45), var(--shadow);
+  }
+  
+  /* Buttons, filter chips, and tabs */
+  .btn-primary,
+  .filter-chip-active,
+  .tab-btn-active {
+    background: linear-gradient(120deg, #4f46e5, #7c3aed);
+    border-color: transparent;
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) {
+    box-shadow: 0 10px 24px rgba(79, 70, 229, 0.35);
+  }
+  .card-menu-btn:hover {
+    background: #ede9fe;
+    border-color: #c4b5fd;
+  }
+  
+  /* Text box */
+  .request-textarea:focus,
+  .inline-textarea:focus,
+  .inline-input:focus {
+    border-color: #7c3aed;
+    box-shadow: 0 0 0 4px rgba(124, 58, 237, 0.15);
+  }
+  
+  /* Progress bar & highlights */
+  .readiness-percent { color: #4f46e5; }
+  .progress-fill {
+    background: linear-gradient(90deg, #4f46e5, #7c3aed, #14b8a6);
+  }
+  .proof-active { animation: br-pulse 1s ease 2; }
+  
+  @keyframes br-flow {
+    0%, 100% { background-position: 0% 50%; }
+    50% { background-position: 100% 50%; }
+  }
+  @keyframes br-pulse {
+    50% { box-shadow: 0 0 0 6px rgba(124, 58, 237, 0.3); }
+  }
+  
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+  @media print {
+    body { background: #fff; }
+    .card, .point-card { animation: none; box-shadow: none; }
+  }
