@@ -5,3 +5,11 @@
 - Added `.gitignore` and `.env.example` before the first commit to keep API keys out of git.
 - Built the starter BriefReady shell with the design colour tokens.
 - Deployed initial build to Vercel Hobby and configured server-side environment variables.
+
+## Phase 1 — Core Logic, Verification Pipeline, Ranking, and Brief Builder
+- Added fixed 13-topic checklist (`shared/topics.js`) so missing topics are checked consistently by code.
+- Added unified JSON schemas and Zod validators (`server/schemas.js`) compatible with both Gemini and Groq strict mode.
+- Built text normaliser with original index maps (`shared/normalize.js`) for exact quote highlighting.
+- Built verification pipeline (`shared/verify.js`) covering V1 (quote check), V2 (numbers/dates), V3 (vague words), V4 (negation), V5 (hedging), and V6 (second-opinion downgrade helper).
+- Built code-based blocker ranking (`shared/rank.js`) and brief/checklist/question generators (`shared/buildBrief.js`).
+- Added offline Vitest unit tests covering normalising, V1–V6 rules, ranking, and brief generation.
