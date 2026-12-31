@@ -22,8 +22,7 @@ import {
   applySecondOpinion,
 } from '../shared/verify.js';
 import { getSentenceAt } from '../shared/normalize.js';
-
-// Chooses provider, enforces retry/fallback rules, and runs V1-V6 verification.
+import { runBasicMode } from '../shared/basicMode.js';
 
 function makeAppError(code, status, message) {
   const err = new Error(message);
@@ -65,7 +64,6 @@ function validateWithZod(zodSchema, rawData) {
   return parsed.data;
 }
 
-// Runs Gemini (with 1 retry on bad output or 5xx only), then falls back to Groq.
 async function runWithFallback({
   systemInstruction,
   userPrompt,
@@ -87,7 +85,6 @@ async function runWithFallback({
   let lastError = null;
   const notes = [];
 
-  // 1. Primary provider: Google Gemini
   if (geminiReady) {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
@@ -120,7 +117,6 @@ async function runWithFallback({
     notes.push('Gemini key is not set, so backup AI (Groq) ran.');
   }
 
-  // 2. Backup provider: Groq (no retry on 429 or timeout)
   if (groqReady) {
     try {
       const res = await callGroqJson({
@@ -142,7 +138,6 @@ async function runWithFallback({
     }
   }
 
-  // Both providers failed
   if (isTimeoutError(lastError)) {
     throw makeAppError(
       'AI_TIMEOUT',
@@ -164,10 +159,12 @@ async function runWithFallback({
   );
 }
 
-// V6: Independent second-opinion check using Groq (only when Gemini did the extraction).
 async function runSecondOpinionCheck(points, sourceText) {
   const confirmedPoints = points.filter(
-    (p) => p.status === 'confirmed' && Array.isArray(p.evidence) && p.evidence.length > 0
+    (p) =>
+      p.status === 'confirmed' &&
+      Array.isArray(p.evidence) &&
+      p.evidence.length > 0
   );
 
   if (confirmedPoints.length === 0) {
@@ -211,7 +208,6 @@ async function runSecondOpinionCheck(points, sourceText) {
       note: null,
     };
   } catch {
-    // T11: If V6 fails or hits quota, keep the points and tell the user honestly.
     return {
       points,
       checkedBy: 'rules-only',
@@ -221,21 +217,37 @@ async function runSecondOpinionCheck(points, sourceText) {
 }
 
 export async function analyzeRequest(text) {
-  const aiResult = await runWithFallback({
-    systemInstruction: ANALYZE_SYSTEM_PROMPT,
-    userPrompt: buildAnalyzeUserPrompt(text),
-    schemaName: 'briefready_analyze',
-    jsonSchema: ANALYZE_JSON_SCHEMA,
-    zodSchema: analyzeResponseZod,
-  });
+  if (!hasGeminiKey() && !hasGroqKey()) {
+    throw makeAppError(
+      'CONFIG_ERROR',
+      500,
+      'AI is not configured on the server. Add GEMINI_API_KEY and/or GROQ_API_KEY in your environment variables.'
+    );
+  }
 
-  // Run V1 to V5 code verification
+  let aiResult;
+  try {
+    aiResult = await runWithFallback({
+      systemInstruction: ANALYZE_SYSTEM_PROMPT,
+      userPrompt: buildAnalyzeUserPrompt(text),
+      schemaName: 'briefready_analyze',
+      jsonSchema: ANALYZE_JSON_SCHEMA,
+      zodSchema: analyzeResponseZod,
+    });
+  } catch (err) {
+    if (err?.code === 'CONFIG_ERROR') {
+      throw err;
+    }
+    return runBasicMode(text, [
+      'Both AI providers could not complete this request, so Basic mode ran instead.',
+    ]);
+  }
+
   const verified = verifyAnalysis(aiResult.data, text, 'request');
   let finalPoints = verified.points;
   let checkedBy = 'rules-only';
   const notes = [...aiResult.notes];
 
-  // Run V6 only when a DIFFERENT provider (Gemini) made the extraction (fixes W15)
   if (aiResult.provider === 'gemini') {
     const v6 = await runSecondOpinionCheck(finalPoints, text);
     finalPoints = v6.points;
@@ -297,7 +309,6 @@ export async function analyzeReply({
     const newId = `${sourceLabel}-pt-${counter++}`;
     const vResult = verifyPoint(rawPoint, replyText, sourceLabel, newId);
 
-    // Drop any reply change that has no real quote in replyText
     if (!vResult.accepted) {
       continue;
     }
@@ -307,11 +318,23 @@ export async function analyzeReply({
       isConflict: changeType === 'conflict',
     };
 
+    const oldQuotes =
+      target && Array.isArray(target.evidence)
+        ? target.evidence.map((e) => e.quote)
+        : [];
+
+    const targetWasEditedByUser = Boolean(
+      target && (target.edited || target.origin === 'user' || target.approvedByUser)
+    );
+
     verifiedChanges.push({
+      changeId: `${sourceLabel}-chg-${counter}`,
       type: changeType,
       targetId: target ? target.id : '',
       newPoint,
       oldStatement: target ? target.statement : '',
+      oldQuotes,
+      targetWasEditedByUser,
       evidence: newPoint.evidence,
     });
   }

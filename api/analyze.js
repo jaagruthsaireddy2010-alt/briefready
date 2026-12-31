@@ -1,4 +1,5 @@
 import { analyzeRequest, analyzeReply } from '../server/ai.js';
+import { checkRateLimit } from '../server/rateLimit.js';
 
 // Single serverless function for BriefReady.
 // Handles mode: "analyze" and mode: "reply".
@@ -7,6 +8,10 @@ import { analyzeRequest, analyzeReply } from '../server/ai.js';
 const MAX_INPUT_LENGTH = 6000;
 const MIN_ANALYZE_LENGTH = 15;
 const MIN_REPLY_LENGTH = 3;
+
+function hasReadableText(text) {
+  return /[\p{L}\p{N}]/u.test(text || '');
+}
 
 function sendError(res, status, code, message) {
   return res.status(status).json({
@@ -35,6 +40,18 @@ export default async function handler(req, res) {
       405,
       'BAD_METHOD',
       'Only POST requests are allowed on /api/analyze.'
+    );
+  }
+
+  // Best-effort rate limit: 10 requests per minute per IP (fixes W12)
+  const rate = checkRateLimit(req);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+    return sendError(
+      res,
+      429,
+      'RATE_LIMITED',
+      `Too many requests. Please wait ${rate.retryAfterSeconds} seconds and try again.`
     );
   }
 
@@ -69,6 +86,15 @@ export default async function handler(req, res) {
           400,
           'EMPTY_INPUT',
           'Please paste a client project request first.'
+        );
+      }
+
+      if (!hasReadableText(trimmed)) {
+        return sendError(
+          res,
+          400,
+          'TOO_SHORT',
+          'Please paste a project request with words, not only emojis or symbols.'
         );
       }
 
@@ -113,12 +139,12 @@ export default async function handler(req, res) {
       );
     }
 
-    if (trimmedReply.length < MIN_REPLY_LENGTH) {
+    if (!hasReadableText(trimmedReply) || trimmedReply.length < MIN_REPLY_LENGTH) {
       return sendError(
         res,
         400,
         'TOO_SHORT',
-        'The reply is too short. Please paste the client message.'
+        'The reply is too short. Please paste the client message with words.'
       );
     }
 

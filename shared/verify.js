@@ -1,10 +1,10 @@
 import { TOPICS, TOPIC_MAP } from './topics.js';
 import { findAllQuoteMatches, getSentenceAt } from './normalize.js';
 
-// Verification pipeline (V1 to V5 in code, plus V6 helper for second opinion).
-// Golden rule: verification ONLY downgrades or rejects. It NEVER upgrades to confirmed.
+// Verification pipeline V1 to V6.
+// Strict rule: verification can ONLY downgrade or reject — never upgrade to "confirmed".
 
-const NUMBER_WORDS = {
+const NUMBER_WORD_MAP = {
   one: '1',
   two: '2',
   three: '3',
@@ -19,346 +19,241 @@ const NUMBER_WORDS = {
   twelve: '12',
 };
 
-const MONTH_MAP = {
-  jan: 'january',
-  january: 'january',
-  feb: 'february',
-  february: 'february',
-  mar: 'march',
-  march: 'march',
-  apr: 'april',
-  april: 'april',
-  may: 'may',
-  jun: 'june',
-  june: 'june',
-  jul: 'july',
-  july: 'july',
-  aug: 'august',
-  august: 'august',
-  sep: 'september',
-  sept: 'september',
-  september: 'september',
-  oct: 'october',
-  october: 'october',
-  nov: 'november',
-  november: 'november',
-  dec: 'december',
-  december: 'december',
-};
-
-const DAY_MAP = {
-  mon: 'monday',
-  monday: 'monday',
-  tue: 'tuesday',
-  tues: 'tuesday',
-  tuesday: 'tuesday',
-  wed: 'wednesday',
-  wednesday: 'wednesday',
-  thu: 'thursday',
-  thur: 'thursday',
-  thurs: 'thursday',
-  thursday: 'thursday',
-  fri: 'friday',
-  friday: 'friday',
-  sat: 'saturday',
-  saturday: 'saturday',
-  sun: 'sunday',
-  sunday: 'sunday',
-};
-
-const VAGUE_TERMS = [
-  'user-friendly',
-  'user friendly',
-  'modern',
-  'simple',
-  'clean',
-  'nice',
-  'good',
-  'fast',
-  'quick',
-  'quickly',
-  'asap',
-  'soon',
-  'professional',
-  'some',
-  'few',
-  'etc',
-];
-
-const NON_BRAND_AFTER_LIKE = new Set([
-  'a',
-  'an',
-  'the',
-  'to',
-  'my',
-  'our',
-  'your',
-  'their',
-  'this',
-  'that',
-  'these',
-  'those',
-  'it',
-  'them',
-  'one',
-  'some',
+const STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'have', 'will',
+  'should', 'must', 'need', 'needs', 'want', 'wants', 'website', 'site',
 ]);
 
+// Ignore "fast food" / "fast-food" so it is not flagged as vague speed wording.
+const VAGUE_WORD_REGEX =
+  /\b(modern|simple|clean|nice|good|fast(?!\s*[-]?\s*food\b)|quick|quickly|asap|soon|user-friendly|user friendly|professional|sleek|cool|some|few|etc)\b/i;
+
+const LIKE_BRAND_REGEX = /\blike\s+[A-Z][A-Za-z0-9-]+\b/;
+
+// English + Hinglish negation words (catches "blog nahi chahiye", "no blog", etc.).
 const NEGATION_REGEX =
-  /\b(no|not|don't|dont|doesn't|doesnt|didn't|didnt|without|except|never|won't|wont|can't|cant|cannot)\b/i;
+  /\b(no|not|never|none|nothing|without|don't|dont|doesn't|doesnt|didn't|didnt|won't|wont|can't|cant|cannot|shouldn't|shouldnt|exclude|excluding|skip|avoid|nahi|nahin|nhi|mat|bina)\b/i;
 
+// English + Hinglish hedging words.
 const HEDGING_REGEX =
-  /\b(maybe|might|probably|if possible|later|thinking of|not sure|around)\b/i;
+  /\b(maybe|later|probably|perhaps|possibly|might|could|if possible|eventually|someday|not sure|unsure|tbd|shayad|baad mein)\b/i;
 
-const STOP_WORDS = new Set([
-  'the', 'a', 'an', 'and', 'or', 'for', 'to', 'of', 'in', 'on', 'is', 'be',
-  'are', 'we', 'i', 'it', 'my', 'our', 'with', 'this', 'that', 'should', 'need',
-]);
+const MONTH_REGEX =
+  /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/gi;
 
-function getMeaningfulWords(text) {
-  const words = (text || '').toLowerCase().match(/[a-z0-9]+/g) || [];
-  return new Set(words.filter((w) => w.length > 1 && !STOP_WORDS.has(w)));
+function extractTokensForContext(text) {
+  return String(text || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
 }
 
-// Pick the occurrence whose sentence matches the statement best; if tied or zero, keep all.
-function chooseBestOccurrences(matches, sourceText, statement) {
-  if (matches.length <= 1) return matches;
+// When a phrase appears multiple times, pick the match whose sentence matches the statement best.
+function pickBestMatch(matches, sourceText, statement) {
+  if (matches.length <= 1) return matches[0];
 
-  const stmtWords = getMeaningfulWords(statement);
-  if (stmtWords.size === 0) return matches;
+  const stmtWords = extractTokensForContext(statement);
+  if (stmtWords.length === 0) return matches[0];
 
-  let bestScore = 0;
-  const scored = matches.map((m) => {
-    const sentence = getSentenceAt(sourceText, m.start, m.end);
-    const sentWords = getMeaningfulWords(sentence);
+  let best = matches[0];
+  let bestScore = -1;
+
+  for (const m of matches) {
+    const sentence = getSentenceAt(sourceText, m.start, m.end).toLowerCase();
     let score = 0;
-    for (const w of stmtWords) {
-      if (sentWords.has(w)) score += 1;
+    for (const word of stmtWords) {
+      if (sentence.includes(word)) score += 1;
     }
-    if (score > bestScore) bestScore = score;
-    return { match: m, score };
-  });
-
-  if (bestScore === 0) return matches;
-
-  const winners = scored.filter((item) => item.score === bestScore);
-  if (winners.length === 1) {
-    return [winners[0].match];
+    if (score > bestScore) {
+      bestScore = score;
+      best = m;
+    }
   }
-  return matches;
+
+  return best;
 }
 
-// Extracts numbers (with one..twelve -> 1..12), months, and weekday names.
-export function extractNumbersAndDates(text) {
-  const tokens = new Set();
-  const safe = (text || '').toLowerCase();
+function extractNumbersAndMonths(text) {
+  let cleaned = String(text || '').toLowerCase();
 
-  // Digit numbers (strip commas so 50,000 and 50000 match)
-  const numMatches = safe.match(/\b\d[\d,]*(?:\.\d+)?\b/g) || [];
-  for (const raw of numMatches) {
-    const cleaned = raw.replace(/,/g, '');
-    tokens.add(cleaned);
+  // Convert number words one..twelve to digits 1..12 so "five pages" matches "5 pages".
+  cleaned = cleaned.replace(
+    /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/g,
+    (w) => NUMBER_WORD_MAP[w] || w
+  );
+
+  // Remove commas inside numbers like 35,000 -> 35000.
+  cleaned = cleaned.replace(/(\d),(\d)/g, '$1$2');
+
+  const found = new Set();
+
+  const nums = cleaned.match(/\d+/g) || [];
+  for (const n of nums) {
+    found.add(String(Number(n)));
   }
 
-  // Words: one..twelve, months, days
-  const wordMatches = safe.match(/\b[a-z]+\b/g) || [];
-  for (const w of wordMatches) {
-    if (NUMBER_WORDS[w]) tokens.add(NUMBER_WORDS[w]);
-    if (MONTH_MAP[w]) tokens.add(MONTH_MAP[w]);
-    if (DAY_MAP[w]) tokens.add(DAY_MAP[w]);
+  const months = cleaned.match(MONTH_REGEX) || [];
+  for (const m of months) {
+    found.add(`month:${m.slice(0, 3)}`);
   }
 
-  return tokens;
+  return found;
 }
 
-// Detects vague terms or "like <brand>" phrases in a statement.
-function findVagueTerm(statement) {
-  const text = statement || '';
+export function verifyPoint(
+  rawPoint,
+  sourceText,
+  sourceLabel = 'request',
+  pointId = 'pt-1'
+) {
+  const topic = TOPIC_MAP[rawPoint?.topic] ? rawPoint.topic : 'deliverables';
+  const topicInfo = TOPIC_MAP[topic];
+  const statement = String(rawPoint?.statement || '').trim();
+  const rawQuotes = Array.isArray(rawPoint?.quotes) ? rawPoint.quotes : [];
 
-  for (const term of VAGUE_TERMS) {
-    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(`\\b${escaped}\\b`, 'i');
-    if (regex.test(text)) {
-      return term;
-    }
-  }
-
-  // Check for "like <brand>" while ignoring "would like ..." or "like a/the/to ..."
-  const likeRegex = /\b(\w+)?\s*like\s+([a-zA-Z0-9][a-zA-Z0-9.-]*)\b/gi;
-  let match;
-  while ((match = likeRegex.exec(text)) !== null) {
-    const prevWord = (match[1] || '').toLowerCase();
-    const nextWord = (match[2] || '').toLowerCase();
-    if (prevWord === 'would' || prevWord === 'also' || prevWord === 'really') {
-      continue;
-    }
-    if (NON_BRAND_AFTER_LIKE.has(nextWord)) {
-      continue;
-    }
-    return `like ${match[2]}`;
-  }
-
-  return null;
-}
-
-// Runs V1 to V5 on a single AI-generated point.
-export function verifyPoint(rawPoint, sourceText, sourceLabel = 'request', id = 'pt-1') {
-  const checks = [];
-  const topicInfo = TOPIC_MAP[rawPoint.topic];
-  let status = rawPoint.status === 'confirmed' ? 'confirmed' : 'unclear';
-  let reason = rawPoint.reason || '';
-  let question = rawPoint.question || '';
-
-  // V1: QUOTE EXISTS
+  // V1: Check every quote exists in sourceText and store original start/end offsets.
   const evidence = [];
-  const seenRanges = new Set();
-  const rawQuotes = Array.isArray(rawPoint.quotes) ? rawPoint.quotes : [];
+  const seenOffsets = new Set();
 
-  for (const rawQuote of rawQuotes) {
-    if (typeof rawQuote !== 'string' || !rawQuote.trim()) continue;
+  for (const q of rawQuotes) {
+    const matches = findAllQuoteMatches(sourceText, q);
+    if (matches.length === 0) continue;
 
-    const allMatches = findAllQuoteMatches(sourceText, rawQuote);
-    if (allMatches.length === 0) {
-      checks.push(`V1 removed quote not found in text: "${rawQuote.trim()}"`);
-      continue;
-    }
+    const chosen = pickBestMatch(matches, sourceText, statement);
+    const key = `${chosen.start}:${chosen.end}`;
+    if (seenOffsets.has(key)) continue;
+    seenOffsets.add(key);
 
-    const chosen = chooseBestOccurrences(allMatches, sourceText, rawPoint.statement);
-    if (allMatches.length > 1 && chosen.length === 1) {
-      checks.push('V1 matched repeated phrase using surrounding sentence context');
-    } else if (allMatches.length > 1) {
-      checks.push('V1 highlighted all occurrences of repeated phrase');
-    }
-
-    for (const m of chosen) {
-      const rangeKey = `${m.start}:${m.end}`;
-      if (seenRanges.has(rangeKey)) continue;
-      seenRanges.add(rangeKey);
-
-      evidence.push({
-        source: sourceLabel,
-        quote: m.quote,
-        start: m.start,
-        end: m.end,
-      });
-    }
+    evidence.push({
+      source: sourceLabel,
+      quote: chosen.quote,
+      start: chosen.start,
+      end: chosen.end,
+    });
   }
 
   if (evidence.length === 0) {
     return {
       accepted: false,
       rejected: {
-        id,
-        topic: rawPoint.topic,
-        statement: rawPoint.statement,
-        originalQuotes: rawQuotes,
-        reason: "Blocked: not supported by the client's words.",
-        checks: [...checks, 'V1 rejected point: no valid quotes found'],
+        id: pointId,
+        topic,
+        statement: statement || '(empty claim)',
+        reason: 'Blocked (V1): not supported by any exact quote in the client text.',
       },
     };
   }
 
-  const combinedQuotes = evidence.map((e) => e.quote).join(' ');
-  const sentences = evidence.map((e) => getSentenceAt(sourceText, e.start, e.end));
+  let status = rawPoint?.status === 'confirmed' ? 'confirmed' : 'unclear';
+  let reason = String(rawPoint?.reason || '').trim();
+  let question = String(rawPoint?.question || '').trim();
+  const kind = rawPoint?.kind || 'other';
+  const blocks = rawPoint?.blocks || topicInfo?.defaultBlocks || 'scope';
+  const checks = [];
 
-  // V2: NUMBERS AND DATES
-  const stmtNums = extractNumbersAndDates(rawPoint.statement);
-  const quoteNums = extractNumbersAndDates(combinedQuotes);
-  const missingNums = [];
-  for (const token of stmtNums) {
-    if (!quoteNums.has(token)) {
-      missingNums.push(token);
-    }
-  }
-  if (missingNums.length > 0) {
-    const note = `Downgraded (V2): number or date not in quote (${missingNums.join(', ')})`;
-    checks.push(note);
-    if (status === 'confirmed') {
-      status = 'unclear';
-      reason = reason || note;
-    }
-  }
+  const joinedQuotes = evidence.map((e) => e.quote).join(' ');
+  const joinedSentences = evidence
+    .map((e) => getSentenceAt(sourceText, e.start, e.end))
+    .join(' ');
 
-  // V3: VAGUE WORDS
-  const vagueTerm = findVagueTerm(rawPoint.statement);
-  if (vagueTerm) {
-    const note = `Downgraded (V3): relies on vague wording ("${vagueTerm}")`;
-    checks.push(note);
-    if (status === 'confirmed') {
-      status = 'unclear';
-      reason = reason || `The word "${vagueTerm}" can mean different things.`;
-      if (!question) {
-        question = `What specifically do you mean by "${vagueTerm}"?`;
-      }
+  function downgrade(code, detail, fallbackQuestion) {
+    status = 'unclear';
+    checks.push(`Downgraded (${code}): ${detail}`);
+    if (!reason) reason = detail;
+    if (!question) {
+      question = fallbackQuestion || topicInfo?.defaultQuestion || 'Could you confirm this detail?';
     }
   }
 
-  // V4: NEGATION (skip when kind is "exclusion", because exclusions are supposed to be negated)
-  if (rawPoint.kind !== 'exclusion') {
-    for (const sentence of sentences) {
-      const negMatch = sentence.match(NEGATION_REGEX);
-      if (negMatch) {
-        const note = `Downgraded (V4): sentence contains a negation ("${negMatch[1]}")`;
-        checks.push(note);
-        if (status === 'confirmed') {
-          status = 'unclear';
-          reason = reason || `Source sentence includes "${negMatch[1]}", so this may not be wanted.`;
-          if (!question) {
-            question = `Just to confirm, do you want this included or left out: "${rawPoint.statement}"?`;
-          }
-        }
-        break;
-      }
-    }
-  }
-
-  // V5: HEDGING (check both source sentence and statement)
-  let hedgeWord = null;
-  const stmtHedge = (rawPoint.statement || '').match(HEDGING_REGEX);
-  if (stmtHedge) {
-    hedgeWord = stmtHedge[1];
-  } else {
-    for (const sentence of sentences) {
-      const sentHedge = sentence.match(HEDGING_REGEX);
-      if (sentHedge) {
-        hedgeWord = sentHedge[1];
-        break;
-      }
-    }
-  }
-  if (hedgeWord) {
-    const note = `Downgraded (V5): uncertain wording ("${hedgeWord}")`;
-    checks.push(note);
-    if (status === 'confirmed') {
-      status = 'unclear';
-      reason = reason || `The client used uncertain wording ("${hedgeWord}").`;
-      if (!question) {
-        question = `Should we include this now or keep it for later: "${rawPoint.statement}"?`;
-      }
-    }
-  }
-
-  // Ensure unclear points always have a question; confirmed points never have one.
   if (status === 'confirmed') {
-    question = '';
-  } else if (!question) {
-    question = topicInfo
-      ? topicInfo.defaultQuestion
-      : `Could you clarify: "${rawPoint.statement}"?`;
+    // V2: Every number or month in statement must appear in the matched quotes/sentences.
+    const stmtTokens = extractNumbersAndMonths(statement);
+    const quoteTokens = extractNumbersAndMonths(joinedQuotes);
+    const invented = [];
+    for (const tok of stmtTokens) {
+      if (!quoteTokens.has(tok)) {
+        invented.push(tok.replace(/^month:/, ''));
+      }
+    }
+    if (invented.length > 0) {
+      downgrade(
+        'V2',
+        `statement mentions number/date (${invented.join(', ')}) not written in the quote`
+      );
+    }
+  }
+
+  if (status === 'confirmed') {
+    // V3: Vague words or "like <Brand>" references cannot be Confirmed.
+    const vagueMatch = joinedQuotes.match(VAGUE_WORD_REGEX);
+    const brandMatch = joinedQuotes.match(LIKE_BRAND_REGEX);
+    if (vagueMatch) {
+      downgrade(
+        'V3',
+        `relies on vague wording ("${vagueMatch[1]}")`,
+        `What specifically do you mean by "${vagueMatch[1]}"?`
+      );
+    } else if (brandMatch) {
+      downgrade(
+        'V3',
+        `relies on a loose reference ("${brandMatch[0]}")`,
+        `What exact things do you like about "${brandMatch[0]}"?`
+      );
+    }
+  }
+
+  if (status === 'confirmed' && kind !== 'exclusion') {
+    // V4: Negated sentences cannot be confirmed as wanted features/deliverables.
+    const negMatch = joinedSentences.match(NEGATION_REGEX);
+    if (negMatch) {
+      downgrade(
+        'V4',
+        `source sentence contains negation ("${negMatch[1]}")`,
+        'Could you confirm whether you want this included or excluded?'
+      );
+    }
+  }
+
+  if (status === 'confirmed') {
+    // V5: Hedging words ("maybe", "later", "shayad") cannot be Confirmed.
+    const hedgeMatch = joinedSentences.match(HEDGING_REGEX);
+    if (hedgeMatch) {
+      downgrade(
+        'V5',
+        `source sentence contains hedging ("${hedgeMatch[1]}")`,
+        'Should this be included now or left for a later phase?'
+      );
+    }
+  }
+
+  // Also record V3/V4/V5 note on already-unclear cards so "Why?" is always informative.
+  if (status === 'unclear' && checks.length === 0) {
+    const vagueMatch = joinedQuotes.match(VAGUE_WORD_REGEX);
+    const hedgeMatch = joinedSentences.match(HEDGING_REGEX);
+    if (vagueMatch) {
+      checks.push(`Downgraded (V3): relies on vague wording ("${vagueMatch[1]}")`);
+    } else if (hedgeMatch) {
+      checks.push(`Downgraded (V5): source sentence contains hedging ("${hedgeMatch[1]}")`);
+    } else {
+      checks.push('Marked unclear for client confirmation');
+    }
+    if (!question) {
+      question = topicInfo?.defaultQuestion || 'Could you clarify this point?';
+    }
   }
 
   return {
     accepted: true,
     point: {
-      id,
-      topic: rawPoint.topic,
-      kind: rawPoint.kind,
-      statement: rawPoint.statement.trim(),
+      id: pointId,
+      topic,
+      kind,
+      statement,
       status,
       evidence,
       reason: status === 'confirmed' ? '' : reason,
-      question,
-      blocks: rawPoint.blocks || (topicInfo ? topicInfo.defaultBlocks : 'none'),
+      question: status === 'confirmed' ? '' : question,
+      blocks,
       origin: 'ai',
       edited: false,
       checks,
@@ -366,64 +261,54 @@ export function verifyPoint(rawPoint, sourceText, sourceLabel = 'request', id = 
   };
 }
 
-// Verifies the full AI analysis response and adds code-generated Missing / Not Applicable topics.
 export function verifyAnalysis(aiOutput, sourceText, sourceLabel = 'request') {
-  const verifiedPoints = [];
-  const rejected = [];
-
   const rawPoints = Array.isArray(aiOutput?.points) ? aiOutput.points : [];
+  const rawCoverage = Array.isArray(aiOutput?.coverage) ? aiOutput.coverage : [];
+
+  const points = [];
+  const rejected = [];
+  const coveredTopics = new Set();
   let counter = 1;
 
   for (const rawPoint of rawPoints) {
     const id = `${sourceLabel}-pt-${counter++}`;
-    const result = verifyPoint(rawPoint, sourceText, sourceLabel, id);
-    if (result.accepted) {
-      verifiedPoints.push(result.point);
-    } else {
-      rejected.push(result.rejected);
+    const res = verifyPoint(rawPoint, sourceText, sourceLabel, id);
+    if (res.accepted) {
+      points.push(res.point);
+      coveredTopics.add(res.point.topic);
+    } else if (res.rejected) {
+      rejected.push(res.rejected);
     }
   }
 
-  // Build map of AI coverage items by topic
-  const coverageMap = new Map();
-  const rawCoverage = Array.isArray(aiOutput?.coverage) ? aiOutput.coverage : [];
-  for (const item of rawCoverage) {
-    if (item && item.topic && !coverageMap.has(item.topic)) {
-      coverageMap.set(item.topic, item);
+  const coverageByTopic = new Map();
+  for (const cov of rawCoverage) {
+    if (cov && cov.topic) {
+      coverageByTopic.set(cov.topic, cov);
     }
   }
-
-  // Code decides what is Missing across all 13 fixed topics (fixes W2 & W3)
-  const coveredTopics = new Set(verifiedPoints.map((p) => p.topic));
 
   for (const topic of TOPICS) {
     if (coveredTopics.has(topic.id)) continue;
 
-    const cov = coverageMap.get(topic.id);
-    const isApplicable = cov ? cov.applicable !== false : true;
-
-    if (!isApplicable) {
-      verifiedPoints.push({
+    const cov = coverageByTopic.get(topic.id);
+    if (cov && cov.applicable === false) {
+      points.push({
         id: `${sourceLabel}-na-${topic.id}`,
         topic: topic.id,
         kind: 'other',
-        statement: cov.whyNotApplicable || `${topic.label} is not applicable to this project.`,
+        statement: `${topic.label} is marked not applicable.`,
         status: 'not_applicable',
         evidence: [],
-        reason: cov.whyNotApplicable || 'Marked not applicable for this type of project.',
-        question: cov.question || topic.defaultQuestion,
+        reason: cov.whyNotApplicable || 'Marked not applicable for this project type.',
+        question: '',
         blocks: 'none',
         origin: 'ai',
         edited: false,
-        checks: ['Marked not applicable by AI (you can switch it back on)'],
+        checks: ['Marked not applicable for this project type (you can switch it back on)'],
       });
     } else {
-      const blocks =
-        cov && cov.blocks && cov.blocks !== 'none'
-          ? cov.blocks
-          : topic.defaultBlocks;
-
-      verifiedPoints.push({
+      points.push({
         id: `${sourceLabel}-missing-${topic.id}`,
         topic: topic.id,
         kind: 'other',
@@ -431,8 +316,8 @@ export function verifyAnalysis(aiOutput, sourceText, sourceLabel = 'request') {
         status: 'missing',
         evidence: [],
         reason: 'Not mentioned in the pasted request.',
-        question: (cov && cov.question) || topic.defaultQuestion,
-        blocks,
+        question: (cov?.question || '').trim() || topic.defaultQuestion,
+        blocks: cov?.blocks || topic.defaultBlocks,
         origin: 'ai',
         edited: false,
         checks: ['Added by code: required topic missing from request'],
@@ -440,51 +325,46 @@ export function verifyAnalysis(aiOutput, sourceText, sourceLabel = 'request') {
     }
   }
 
-  return {
-    points: verifiedPoints,
-    rejected,
-  };
+  return { points, rejected };
 }
 
-// V6: Applies second-opinion verdicts from a second provider (Groq). Can only downgrade.
-export function applySecondOpinion(points, v6Results) {
-  if (!Array.isArray(v6Results) || v6Results.length === 0) {
-    return points;
+// V6: Can ONLY downgrade Confirmed -> Unclear. Never upgrades anything.
+export function applySecondOpinion(points, results = []) {
+  const byId = new Map();
+  for (const r of Array.isArray(results) ? results : []) {
+    if (r && r.id) byId.set(r.id, r);
   }
 
-  const verdictMap = new Map();
-  for (const item of v6Results) {
-    if (item && item.id) {
-      verdictMap.set(item.id, item);
-    }
-  }
-
-  return points.map((point) => {
+  return (Array.isArray(points) ? points : []).map((point) => {
     if (point.status !== 'confirmed') return point;
 
-    const verdict = verdictMap.get(point.id);
-    if (!verdict) return point;
+    const check = byId.get(point.id);
+    if (!check) return point;
 
-    if (verdict.supported === false) {
+    if (check.supported === false) {
       const topicInfo = TOPIC_MAP[point.topic];
-      const detail = verdict.reason ? `: ${verdict.reason}` : '';
+      const why = (check.reason || 'Not clearly confirmed by the quote.').trim();
       return {
         ...point,
         status: 'unclear',
-        reason: verdict.reason || 'Second-opinion check said the quote does not directly confirm this.',
+        reason: why,
         question:
           point.question ||
-          (topicInfo ? topicInfo.defaultQuestion : `Could you confirm: "${point.statement}"?`),
+          topicInfo?.defaultQuestion ||
+          'Could you confirm this detail?',
         checks: [
-          ...point.checks,
-          `Downgraded (V6): second-opinion check rejected confirmation${detail}`,
+          ...(point.checks || []),
+          `Downgraded (V6): second-opinion check rejected confirmation: ${why}`,
         ],
       };
     }
 
     return {
       ...point,
-      checks: [...point.checks, 'Passed (V6): verified by second-opinion check'],
+      checks: [
+        ...(point.checks || []),
+        'Passed (V6): verified by second-opinion check',
+      ],
     };
   });
 }

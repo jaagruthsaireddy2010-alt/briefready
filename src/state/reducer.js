@@ -1,60 +1,74 @@
 import { rankQuestions } from '../../shared/rank.js';
 import { TOPIC_MAP } from '../../shared/topics.js';
 
-// Central app state using React useReducer (no Redux, no router).
-
 export const INITIAL_STATE = {
-  step: 1, // 1 = Paste, 2 = Review, 3 = Send
-  sendTab: 'brief', // "brief" | "checklist" | "questions"
+  step: 1,
+  sendTab: 'brief',
   requestText: '',
   analyzedText: '',
-  replies: [], // [{ id: "reply-1", number: 1, text: "..." }]
+  replies: [],
   points: [],
   rejected: [],
   projectType: '',
   detectedLanguage: '',
-  mode: '', // "ai" | "basic" | ""
+  mode: '',
   provider: '',
   checkedBy: '',
   notes: [],
-  filter: 'all', // "all" | "confirmed" | "unclear" | "missing"
+  filter: 'all',
   selectedPointId: null,
-  mobileReviewTab: 'points', // "points" | "original"
+  mobileReviewTab: 'points',
   loading: false,
   error: null,
   toast: null,
   hasUserEdits: false,
-  history: [], // snapshots for Undo (includes points + replies)
+  history: [],
   questionOrder: [],
   selectedQuestionIds: [],
   checkedChecklistIds: [],
   customBriefText: null,
   replyLoading: false,
   replyError: null,
-  pendingReply: null, // { replyText, replyNumber, changes }
+  pendingReply: null,
   lastMergeSummary: '',
 };
 
-function syncQuestions(points, prevOrder = [], prevSelected = null) {
+function syncQuestions(
+  points,
+  prevOrder = [],
+  prevSelected = null,
+  rerankAndFillTopFive = false
+) {
   const ranked = rankQuestions(points).all;
   const rankedIds = ranked.map((q) => q.id);
   const validSet = new Set(rankedIds);
 
-  const keptOrder = prevOrder.filter((id) => validSet.has(id));
-  const keptSet = new Set(keptOrder);
-  const nextOrder = [...keptOrder];
-  for (const id of rankedIds) {
-    if (!keptSet.has(id)) nextOrder.push(id);
+  let nextOrder;
+  if (rerankAndFillTopFive) {
+    nextOrder = rankedIds;
+  } else {
+    const keptOrder = prevOrder.filter((id) => validSet.has(id));
+    const keptSet = new Set(keptOrder);
+    nextOrder = [...keptOrder];
+    for (const id of rankedIds) {
+      if (!keptSet.has(id)) nextOrder.push(id);
+    }
   }
 
   let nextSelected;
-  if (prevSelected === null) {
+  if (prevSelected === null || rerankAndFillTopFive) {
     nextSelected = nextOrder.slice(0, 5);
   } else {
-    nextSelected = prevSelected.filter((id) => validSet.has(id));
-    for (const id of rankedIds) {
-      if (!keptSet.has(id) && nextSelected.length < 5) {
-        nextSelected.push(id);
+    const validPrev = prevSelected.filter((id) => validSet.has(id));
+    const removedCount = prevSelected.length - validPrev.length;
+    nextSelected = [...validPrev];
+
+    // If ticked questions got answered/deleted, tick the next items in Top 5 automatically.
+    if (removedCount > 0) {
+      for (const id of nextOrder.slice(0, 5)) {
+        if (!nextSelected.includes(id) && nextSelected.length < 5) {
+          nextSelected.push(id);
+        }
       }
     }
   }
@@ -63,6 +77,7 @@ function syncQuestions(points, prevOrder = [], prevSelected = null) {
 }
 
 function pushUndo(state, nextPoints, toastMessage = null, extra = {}) {
+  const { rerankQuestions = false, ...restExtra } = extra;
   const snapshot = {
     points: state.points,
     replies: state.replies,
@@ -74,12 +89,13 @@ function pushUndo(state, nextPoints, toastMessage = null, extra = {}) {
   const synced = syncQuestions(
     nextPoints,
     state.questionOrder,
-    state.selectedQuestionIds
+    state.selectedQuestionIds,
+    rerankQuestions
   );
 
   return {
     ...state,
-    ...extra,
+    ...restExtra,
     points: nextPoints,
     hasUserEdits: true,
     history: nextHistory,
@@ -141,7 +157,7 @@ export function appReducer(state, action) {
 
     case 'ANALYZE_SUCCESS': {
       const nextPoints = action.result.points || [];
-      const synced = syncQuestions(nextPoints, [], null);
+      const synced = syncQuestions(nextPoints, [], null, true);
       return {
         ...state,
         loading: false,
@@ -319,11 +335,7 @@ export function appReducer(state, action) {
     }
 
     case 'REPLY_START':
-      return {
-        ...state,
-        replyLoading: true,
-        replyError: null,
-      };
+      return { ...state, replyLoading: true, replyError: null };
 
     case 'REPLY_PREVIEW':
       return {
@@ -356,11 +368,7 @@ export function appReducer(state, action) {
       };
 
     case 'CANCEL_REPLY_PREVIEW':
-      return {
-        ...state,
-        pendingReply: null,
-        replyError: null,
-      };
+      return { ...state, pendingReply: null, replyError: null };
 
     case 'APPLY_REPLY_CHANGES': {
       const pending = state.pendingReply;
@@ -377,7 +385,6 @@ export function appReducer(state, action) {
         text: pending.replyText,
       };
 
-      // Clear previous "Updated" badges so only newly merged cards stand out.
       let nextPoints = state.points.map((p) =>
         p.justUpdated ? { ...p, justUpdated: false } : p
       );
@@ -459,7 +466,6 @@ export function appReducer(state, action) {
         }
       }
 
-      // Remove code-generated "Missing" placeholder cards for topics that just got a new point.
       if (topicsNewlyCovered.size > 0) {
         nextPoints = nextPoints.filter(
           (p) =>
@@ -474,6 +480,7 @@ export function appReducer(state, action) {
       const summary = `${resolvedCount} resolved, ${addedCount} new, ${conflictCount} conflict${conflictCount === 1 ? '' : 's'}`;
 
       return pushUndo(state, nextPoints, `Reply applied: ${summary}.`, {
+        rerankQuestions: true,
         replies: [...state.replies, replyEntry],
         pendingReply: null,
         replyError: null,

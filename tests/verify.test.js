@@ -126,6 +126,26 @@ describe('Verification pipeline (V1 to V6)', () => {
     expect(brandRes.point.status).toBe('unclear');
   });
 
+  it('V3: does NOT flag "fast food" as vague speed wording', () => {
+    const source = 'Build a website for my fast food shop.';
+    const res = verifyPoint(
+      {
+        topic: 'deliverables',
+        kind: 'deliverable',
+        statement: 'Build a website for the fast food shop',
+        status: 'confirmed',
+        quotes: ['website for my fast food shop'],
+        reason: '',
+        question: '',
+        blocks: 'scope',
+      },
+      source
+    );
+
+    expect(res.accepted).toBe(true);
+    expect(res.point.status).toBe('confirmed');
+  });
+
   it('V4: downgrades negated sentence when kind is not exclusion (T3)', () => {
     const source = "We don't need a blog. Online payment maybe later.";
 
@@ -159,6 +179,27 @@ describe('Verification pipeline (V1 to V6)', () => {
       source
     );
     expect(exclusionKind.point.status).toBe('confirmed');
+  });
+
+  it('V4: catches Hinglish negation like "blog nahi chahiye"', () => {
+    const source = 'Website bana do. Humein blog nahi chahiye.';
+    const res = verifyPoint(
+      {
+        topic: 'features',
+        kind: 'feature',
+        statement: 'Include a blog',
+        status: 'confirmed',
+        quotes: ['blog'],
+        reason: '',
+        question: '',
+        blocks: 'scope',
+      },
+      source
+    );
+
+    expect(res.accepted).toBe(true);
+    expect(res.point.status).toBe('unclear');
+    expect(res.point.checks.some((c) => c.includes('V4'))).toBe(true);
   });
 
   it('V5: downgrades hedging words like maybe and later (T3)', () => {
