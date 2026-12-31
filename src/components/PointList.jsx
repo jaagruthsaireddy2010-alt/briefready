@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import PointCard from './PointCard.jsx';
 
 const FILTER_OPTIONS = [
@@ -13,9 +13,12 @@ export default function PointList({
   rejected,
   filter,
   selectedPointId,
+  pointScrollTrigger,
   onFilterChange,
   onSelectPoint,
 }) {
+  const listRef = useRef(null);
+
   const counts = {
     all: points.length,
     confirmed: points.filter((p) => p.status === 'confirmed').length,
@@ -24,13 +27,40 @@ export default function PointList({
   };
 
   const visiblePoints =
-    filter === 'all'
-      ? points
-      : points.filter((p) => p.status === filter);
+    filter === 'all' ? points : points.filter((p) => p.status === filter);
+
+  // When a user clicks a highlighted quote in SourcePanel, scroll the matching card into view.
+  useEffect(() => {
+    if (!pointScrollTrigger || !selectedPointId || !listRef.current) return;
+
+    const card = Array.from(
+      listRef.current.querySelectorAll('[data-point-id]')
+    ).find((el) => el.getAttribute('data-point-id') === selectedPointId);
+
+    if (!card) return;
+
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    card.scrollIntoView({
+      behavior: reduceMotion ? 'auto' : 'smooth',
+      block: 'center',
+    });
+  }, [pointScrollTrigger, selectedPointId, filter]);
 
   return (
-    <section className="points-section" aria-label="Extracted project points">
-      <div className="filter-bar" role="group" aria-label="Filter points by status">
+    <section
+      ref={listRef}
+      className="points-section"
+      aria-label="Extracted project points"
+    >
+      <div
+        className="filter-bar"
+        role="group"
+        aria-label="Filter points by status"
+      >
         {FILTER_OPTIONS.map((opt) => {
           const isActive = filter === opt.id;
           return (

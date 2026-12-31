@@ -26,3 +26,8 @@
 - Built `Header`, `InputPanel` (with 3 examples, character counter, and contact redaction), `PrivacyNotice`, `ErrorBanner`, and `Toast`.
 - Built `ReadinessBar` (topic coverage), `SourcePanel`, `PointCard` (icon + word + colour badges, quotes, and "Why?" verification notes), and `PointList` (filter chips and collapsed Blocked panel).
 - Styled responsive desktop two-column and mobile tabbed Review layouts in `src/styles.css`.
+
+## Phase 4 — Improvement 1: Proof Highlighting
+- Added `buildHighlightSegments` in `shared/normalize.js` to split overlapping quote ranges cleanly without dropping characters, with unit tests in `tests/normalize.test.js`.
+- Upgraded `SourcePanel` to render interactive `<mark>` highlights in pure React (never `dangerouslySetInnerHTML`) matching Confirmed/Unclear status colours, with support for client replies.
+- Wired two-way selection and smooth scroll-into-view between `PointCard` and `SourcePanel` (including keyboard Enter/Space, auto-clearing filters when a hidden highlight is clicked, and mobile tab switching with a Back button).

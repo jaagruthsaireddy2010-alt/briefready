@@ -1,8 +1,15 @@
 // Normalises text for quote matching while keeping start/end maps back to the original string.
-// This lets us highlight exact original characters even when spaces or smart quotes differ.
+// Also splits text into non-overlapping segments for safe React proof highlighting.
 
 const SINGLE_QUOTE_CHARS = new Set(['\u2018', '\u2019', '\u201A', '\u201B']);
 const DOUBLE_QUOTE_CHARS = new Set(['\u201C', '\u201D', '\u201E', '\u201F']);
+
+const STATUS_PRIORITY = {
+  unclear: 4,
+  missing: 3,
+  confirmed: 2,
+  not_applicable: 1,
+};
 
 function normalizeChar(ch) {
   if (SINGLE_QUOTE_CHARS.has(ch)) return "'";
@@ -134,4 +141,90 @@ export function getSentenceAt(text, start, end) {
   }
 
   return text.slice(sentStart, sentEnd).trim();
+}
+
+// Splits text into clean, non-overlapping segments for React rendering.
+// Each span is { start, end, pointId, status }.
+export function buildHighlightSegments(text, spans = []) {
+  if (typeof text !== 'string' || text.length === 0) {
+    return [];
+  }
+
+  const validSpans = [];
+  if (Array.isArray(spans)) {
+    for (const span of spans) {
+      if (!span || typeof span.start !== 'number' || typeof span.end !== 'number') {
+        continue;
+      }
+      const start = Math.max(0, Math.min(span.start, text.length));
+      const end = Math.max(0, Math.min(span.end, text.length));
+      if (end <= start) continue;
+      validSpans.push({
+        start,
+        end,
+        pointId: span.pointId,
+        status: span.status || 'unclear',
+      });
+    }
+  }
+
+  if (validSpans.length === 0) {
+    return [
+      {
+        start: 0,
+        end: text.length,
+        text,
+        pointIds: [],
+        statusByPointId: {},
+        defaultStatus: null,
+      },
+    ];
+  }
+
+  // Collect every boundary point so overlapping spans split cleanly without losing characters.
+  const boundarySet = new Set([0, text.length]);
+  for (const s of validSpans) {
+    boundarySet.add(s.start);
+    boundarySet.add(s.end);
+  }
+  const boundaries = Array.from(boundarySet).sort((a, b) => a - b);
+
+  const segments = [];
+  for (let i = 0; i < boundaries.length - 1; i++) {
+    const segStart = boundaries[i];
+    const segEnd = boundaries[i + 1];
+    if (segEnd <= segStart) continue;
+
+    const covering = validSpans.filter(
+      (s) => s.start <= segStart && s.end >= segEnd
+    );
+
+    const pointIds = [];
+    const statusByPointId = {};
+    let defaultStatus = null;
+    let bestPriority = -1;
+
+    for (const s of covering) {
+      if (!statusByPointId[s.pointId]) {
+        pointIds.push(s.pointId);
+        statusByPointId[s.pointId] = s.status;
+      }
+      const prio = STATUS_PRIORITY[s.status] ?? 0;
+      if (prio > bestPriority) {
+        bestPriority = prio;
+        defaultStatus = s.status;
+      }
+    }
+
+    segments.push({
+      start: segStart,
+      end: segEnd,
+      text: text.slice(segStart, segEnd),
+      pointIds,
+      statusByPointId,
+      defaultStatus,
+    });
+  }
+
+  return segments;
 }

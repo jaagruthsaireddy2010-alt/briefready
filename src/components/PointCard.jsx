@@ -28,6 +28,7 @@ export default function PointCard({ point, isSelected, onSelect }) {
 
   return (
     <article
+      data-point-id={point.id}
       className={`point-card status-${point.status} ${isSelected ? 'point-selected' : ''}`}
       tabIndex={0}
       role="button"
@@ -43,11 +44,14 @@ export default function PointCard({ point, isSelected, onSelect }) {
 
         <span className="topic-chip">{topicLabel}</span>
 
-        {point.edited && (
-          <span className="meta-chip">Edited by you</span>
-        )}
+        {point.edited && <span className="meta-chip">Edited by you</span>}
         {point.approvedByUser && (
           <span className="meta-chip">Approved by you</span>
+        )}
+        {hasEvidence && (
+          <span className="proof-hint-chip">
+            {isSelected ? 'Highlighted in text' : 'Show proof'}
+          </span>
         )}
       </div>
 
@@ -56,18 +60,26 @@ export default function PointCard({ point, isSelected, onSelect }) {
       {hasEvidence && (
         <div className="point-quotes">
           {point.evidence.map((ev, index) => (
-            <blockquote key={`${ev.source}-${ev.start}-${index}`} className="quote-box">
+            <blockquote
+              key={`${ev.source}-${ev.start}-${index}`}
+              className="quote-box"
+            >
               &ldquo;{ev.quote}&rdquo;
+              {ev.source && ev.source !== 'request' && (
+                <span className="quote-source-tag"> ({ev.source})</span>
+              )}
             </blockquote>
           ))}
         </div>
       )}
 
-      {(point.status === 'unclear' || point.status === 'missing') && point.question && (
-        <div className="point-question">
-          <span className="point-question-label">Ask client:</span> {point.question}
-        </div>
-      )}
+      {(point.status === 'unclear' || point.status === 'missing') &&
+        point.question && (
+          <div className="point-question">
+            <span className="point-question-label">Ask client:</span>{' '}
+            {point.question}
+          </div>
+        )}
 
       {hasWhyDetails && (
         <div className="point-footer">

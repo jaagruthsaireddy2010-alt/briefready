@@ -452,6 +452,61 @@ body {
   font-size: 14px;
 }
 
+.highlight-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border-bottom: 2px solid transparent;
+}
+
+.swatch-confirmed {
+  background: #dcfce7;
+  border-bottom-color: var(--confirmed);
+}
+
+.swatch-unclear {
+  background: #fef3c7;
+  border-bottom-color: var(--unclear);
+}
+
+.source-no-quote-note {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.source-block + .source-block {
+  margin-top: 16px;
+}
+
+.source-block-label {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--primary);
+}
+
 .source-text-box {
   padding: 16px;
   border-radius: 10px;
@@ -460,9 +515,59 @@ body {
   white-space: pre-wrap;
   word-break: break-word;
   font-size: 16px;
-  line-height: 1.65;
-  max-height: 65vh;
+  line-height: 1.7;
+  max-height: 62vh;
   overflow-y: auto;
+}
+
+/* Proof Highlight Marks (Improvement 1) */
+.proof-mark {
+  color: var(--text);
+  padding: 1px 3px;
+  border-radius: 4px;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.proof-confirmed {
+  background: #dcfce7;
+  border-bottom-color: var(--confirmed);
+}
+
+.proof-unclear {
+  background: #fef3c7;
+  border-bottom-color: var(--unclear);
+}
+
+.proof-missing {
+  background: #fee2e2;
+  border-bottom-color: var(--missing);
+}
+
+.proof-not_applicable {
+  background: #e2e8f0;
+  border-bottom-color: var(--muted);
+}
+
+.proof-mark.proof-active {
+  font-weight: 600;
+  box-shadow: 0 0 0 2px var(--text);
+}
+
+.proof-confirmed.proof-active {
+  background: #bbf7d0;
+  box-shadow: 0 0 0 2px var(--confirmed);
+}
+
+.proof-unclear.proof-active {
+  background: #fde68a;
+  box-shadow: 0 0 0 2px var(--unclear);
+}
+
+.proof-missing.proof-active {
+  background: #fecaca;
+  box-shadow: 0 0 0 2px var(--missing);
 }
 
 /* Filter Chips */
@@ -538,7 +643,7 @@ body {
 
 .point-card.point-selected {
   border-color: var(--primary);
-  box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.18);
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.22);
 }
 
 .point-card-top {
@@ -590,6 +695,13 @@ body {
   border: 1px solid var(--border);
 }
 
+.proof-hint-chip {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+}
+
 .point-statement {
   margin: 0 0 10px;
   font-size: 16px;
@@ -612,6 +724,11 @@ body {
   background: var(--bg);
   font-size: 15px;
   color: var(--text);
+}
+
+.quote-source-tag {
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .point-question {
@@ -790,7 +907,8 @@ body {
 
   .btn,
   .progress-fill,
-  .point-card {
+  .point-card,
+  .proof-mark {
     transition: none;
   }
 }

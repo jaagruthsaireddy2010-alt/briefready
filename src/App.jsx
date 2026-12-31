@@ -1,4 +1,4 @@
-import React, { useReducer, useCallback } from 'react';
+import React, { useReducer, useCallback, useState } from 'react';
 import { appReducer, INITIAL_STATE } from './state/reducer.js';
 import { analyzeProjectRequest } from './api/client.js';
 import Header from './components/Header.jsx';
@@ -11,6 +11,8 @@ import Toast from './components/Toast.jsx';
 
 export default function App() {
   const [state, dispatch] = useReducer(appReducer, INITIAL_STATE);
+  const [sourceScrollTrigger, setSourceScrollTrigger] = useState(0);
+  const [pointScrollTrigger, setPointScrollTrigger] = useState(0);
   const hasResults = state.points.length > 0;
 
   const runAnalysis = useCallback(async (rawText) => {
@@ -71,8 +73,38 @@ export default function App() {
     runAnalysis(exampleText);
   }
 
+  // Clicking a PointCard highlights its phrase in SourcePanel and switches to Original on mobile.
   function handleSelectPoint(pointId) {
     dispatch({ type: 'SELECT_POINT', pointId });
+    setSourceScrollTrigger((n) => n + 1);
+
+    const chosen = state.points.find((p) => p.id === pointId);
+    const hasQuotes = Boolean(
+      chosen && Array.isArray(chosen.evidence) && chosen.evidence.length > 0
+    );
+
+    if (
+      hasQuotes &&
+      typeof window !== 'undefined' &&
+      window.innerWidth <= 820
+    ) {
+      dispatch({ type: 'SET_MOBILE_REVIEW_TAB', tab: 'original' });
+    }
+  }
+
+  // Clicking a highlighted quote in SourcePanel selects and scrolls to the linked PointCard.
+  function handleSelectPointFromSource(pointId) {
+    const target = state.points.find((p) => p.id === pointId);
+    if (target && state.filter !== 'all' && target.status !== state.filter) {
+      dispatch({ type: 'SET_FILTER', filter: 'all' });
+    }
+
+    dispatch({ type: 'SELECT_POINT', pointId });
+    setPointScrollTrigger((n) => n + 1);
+
+    if (typeof window !== 'undefined' && window.innerWidth <= 820) {
+      dispatch({ type: 'SET_MOBILE_REVIEW_TAB', tab: 'points' });
+    }
   }
 
   const isNotProjectRequest =
@@ -184,6 +216,11 @@ export default function App() {
               >
                 <SourcePanel
                   requestText={state.analyzedText}
+                  replies={state.replies}
+                  points={state.points}
+                  selectedPointId={state.selectedPointId}
+                  scrollTrigger={sourceScrollTrigger}
+                  onSelectPointFromSource={handleSelectPointFromSource}
                   onBackToPoints={() =>
                     dispatch({ type: 'SET_MOBILE_REVIEW_TAB', tab: 'points' })
                   }
@@ -198,6 +235,7 @@ export default function App() {
                   rejected={state.rejected}
                   filter={state.filter}
                   selectedPointId={state.selectedPointId}
+                  pointScrollTrigger={pointScrollTrigger}
                   onFilterChange={(filter) =>
                     dispatch({ type: 'SET_FILTER', filter })
                   }

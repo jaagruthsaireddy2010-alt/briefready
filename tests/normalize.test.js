@@ -3,6 +3,7 @@ import {
   normalizeWithMap,
   findAllQuoteMatches,
   getSentenceAt,
+  buildHighlightSegments,
 } from '../shared/normalize.js';
 
 describe('normalizeWithMap and findAllQuoteMatches', () => {
@@ -46,5 +47,42 @@ describe('normalizeWithMap and findAllQuoteMatches', () => {
     const matches = findAllQuoteMatches(source, 'a blog');
     const sentence = getSentenceAt(source, matches[0].start, matches[0].end);
     expect(sentence).toBe("We don't need a blog.");
+  });
+});
+
+describe('buildHighlightSegments (Proof highlighting)', () => {
+  it('returns one plain segment when there are no spans', () => {
+    const segments = buildHighlightSegments('Hello bakery', []);
+    expect(segments).toHaveLength(1);
+    expect(segments[0].text).toBe('Hello bakery');
+    expect(segments[0].pointIds).toEqual([]);
+  });
+
+  it('splits overlapping ranges cleanly without dropping or duplicating characters', () => {
+    const source = 'Build a modern website for my bakery.';
+    // "modern website" = 8..22 (unclear), "website for my bakery" = 15..36 (confirmed)
+    const segments = buildHighlightSegments(source, [
+      { start: 8, end: 22, pointId: 'pt-unclear', status: 'unclear' },
+      { start: 15, end: 36, pointId: 'pt-confirmed', status: 'confirmed' },
+    ]);
+
+    expect(segments.map((s) => s.text).join('')).toBe(source);
+
+    const overlap = segments.find((s) => s.text === 'website');
+    expect(overlap).toBeDefined();
+    expect(overlap.pointIds).toEqual(['pt-unclear', 'pt-confirmed']);
+    expect(overlap.defaultStatus).toBe('unclear');
+  });
+
+  it('ignores invalid ranges and clamps out-of-bounds indices safely', () => {
+    const source = 'Need online ordering.';
+    const segments = buildHighlightSegments(source, [
+      { start: -5, end: 4, pointId: 'pt-1', status: 'confirmed' },
+      { start: 10, end: 5, pointId: 'pt-bad', status: 'unclear' },
+    ]);
+
+    expect(segments.map((s) => s.text).join('')).toBe(source);
+    expect(segments[0].text).toBe('Need');
+    expect(segments[0].pointIds).toEqual(['pt-1']);
   });
 });
