@@ -36,3 +36,9 @@
 - Added full point editing in `PointCard` and `PointList`: inline statement/question edit (marked "Edited by you", never client-confirmed), Approve ("Approved by you"), Mark N/A / Switch back on, Delete, Add my own point, and Undo history.
 - Built Step 3 Send view with `BriefEditor` (editable code-generated brief, Copy brief with manual clipboard fallback, Download `.md`, and Save as PDF print stylesheet) and `Checklist` (confirmed deliverables/features only).
 - Built `QuestionList` (Improvement 3): code-ranked Top 5 under "Ask these now" with blocker tags, collapsed "Can wait", checkboxes, inline edit, up/down reorder, polite WhatsApp/email preview, and "Ready to start" empty state.
+
+## Phases 7, 8 & 9 — Improvement 2 (Reply Merge), Reliability, Edge Cases, and Mobile Polish
+- Built `shared/basicMode.js` (rule-based backup that never marks any point Confirmed), `server/rateLimit.js` (10 req/min/IP best-effort limiter), and browser in-memory result cache (`src/api/client.js`).
+- Built `ReplyPanel` and `ChangePreview` (Improvement 2): previews Resolved, New, and side-by-side Conflicts with checkboxes (conflicts and changes to user-edited points start unchecked), marks merged cards "Updated", highlights reply quotes in `SourcePanel`, and supports full Undo.
+- Added optional "Save draft on this device" switch (OFF by default, wrapped in `try/catch`, with Clear button).
+- Added edge-case guards: emoji-only input rejection, double-click lock, edit-discard confirmation before re-analysing, offline warning banner, skip-to-content link, and 360px mobile overflow polish.

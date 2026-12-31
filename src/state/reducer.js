@@ -8,7 +8,7 @@ export const INITIAL_STATE = {
   sendTab: 'brief', // "brief" | "checklist" | "questions"
   requestText: '',
   analyzedText: '',
-  replies: [],
+  replies: [], // [{ id: "reply-1", number: 1, text: "..." }]
   points: [],
   rejected: [],
   projectType: '',
@@ -24,20 +24,22 @@ export const INITIAL_STATE = {
   error: null,
   toast: null,
   hasUserEdits: false,
-  history: [], // snapshots of points for Undo
-  questionOrder: [], // ordered IDs of unclear/missing points
-  selectedQuestionIds: [], // ticked question IDs to copy/send
-  checkedChecklistIds: [], // ticked items in Deliverables Checklist
-  customBriefText: null, // null = synced from points; string = user-edited brief text
+  history: [], // snapshots for Undo (includes points + replies)
+  questionOrder: [],
+  selectedQuestionIds: [],
+  checkedChecklistIds: [],
+  customBriefText: null,
+  replyLoading: false,
+  replyError: null,
+  pendingReply: null, // { replyText, replyNumber, changes }
+  lastMergeSummary: '',
 };
 
-// Keeps question order and checked selections in sync when points change.
 function syncQuestions(points, prevOrder = [], prevSelected = null) {
   const ranked = rankQuestions(points).all;
   const rankedIds = ranked.map((q) => q.id);
   const validSet = new Set(rankedIds);
 
-  // Keep user's manual order for existing questions, append new ones in ranked order
   const keptOrder = prevOrder.filter((id) => validSet.has(id));
   const keptSet = new Set(keptOrder);
   const nextOrder = [...keptOrder];
@@ -47,7 +49,6 @@ function syncQuestions(points, prevOrder = [], prevSelected = null) {
 
   let nextSelected;
   if (prevSelected === null) {
-    // First run: tick top 5 ("Ask these now") so client is not overwhelmed (fixes W4)
     nextSelected = nextOrder.slice(0, 5);
   } else {
     nextSelected = prevSelected.filter((id) => validSet.has(id));
@@ -61,11 +62,13 @@ function syncQuestions(points, prevOrder = [], prevSelected = null) {
   return { questionOrder: nextOrder, selectedQuestionIds: nextSelected };
 }
 
-function pushUndo(state, nextPoints, toastMessage = null) {
+function pushUndo(state, nextPoints, toastMessage = null, extra = {}) {
   const snapshot = {
     points: state.points,
+    replies: state.replies,
     questionOrder: state.questionOrder,
     selectedQuestionIds: state.selectedQuestionIds,
+    lastMergeSummary: state.lastMergeSummary,
   };
   const nextHistory = [...state.history.slice(-19), snapshot];
   const synced = syncQuestions(
@@ -76,6 +79,7 @@ function pushUndo(state, nextPoints, toastMessage = null) {
 
   return {
     ...state,
+    ...extra,
     points: nextPoints,
     hasUserEdits: true,
     history: nextHistory,
@@ -87,6 +91,42 @@ function pushUndo(state, nextPoints, toastMessage = null) {
 
 export function appReducer(state, action) {
   switch (action.type) {
+    case 'HYDRATE_DRAFT': {
+      const saved = action.draft;
+      if (!saved || typeof saved !== 'object') return state;
+      const savedPoints = Array.isArray(saved.points) ? saved.points : [];
+      const synced = syncQuestions(
+        savedPoints,
+        Array.isArray(saved.questionOrder) ? saved.questionOrder : [],
+        Array.isArray(saved.selectedQuestionIds) ? saved.selectedQuestionIds : null
+      );
+      return {
+        ...INITIAL_STATE,
+        step: savedPoints.length > 0 ? saved.step || 2 : 1,
+        sendTab: saved.sendTab || 'brief',
+        requestText: typeof saved.requestText === 'string' ? saved.requestText : '',
+        analyzedText: typeof saved.analyzedText === 'string' ? saved.analyzedText : '',
+        replies: Array.isArray(saved.replies) ? saved.replies : [],
+        points: savedPoints,
+        rejected: Array.isArray(saved.rejected) ? saved.rejected : [],
+        projectType: saved.projectType || '',
+        detectedLanguage: saved.detectedLanguage || '',
+        mode: saved.mode || '',
+        provider: saved.provider || '',
+        checkedBy: saved.checkedBy || '',
+        notes: Array.isArray(saved.notes) ? saved.notes : [],
+        hasUserEdits: Boolean(saved.hasUserEdits),
+        questionOrder: synced.questionOrder,
+        selectedQuestionIds: synced.selectedQuestionIds,
+        checkedChecklistIds: Array.isArray(saved.checkedChecklistIds)
+          ? saved.checkedChecklistIds
+          : [],
+        customBriefText:
+          typeof saved.customBriefText === 'string' ? saved.customBriefText : null,
+        toast: 'Restored saved draft from this device.',
+      };
+    }
+
     case 'SET_REQUEST_TEXT':
       return { ...state, requestText: action.text, error: null };
 
@@ -127,9 +167,15 @@ export function appReducer(state, action) {
         selectedQuestionIds: synced.selectedQuestionIds,
         checkedChecklistIds: [],
         customBriefText: null,
+        replyLoading: false,
+        replyError: null,
+        pendingReply: null,
+        lastMergeSummary: '',
         toast:
           action.toast ||
-          'Request analysed and checked against the client’s words.',
+          (action.result.fromCache
+            ? 'Loaded verified result from memory cache (0 API quota used).'
+            : 'Request analysed and checked against the client’s words.'),
       };
     }
 
@@ -168,6 +214,7 @@ export function appReducer(state, action) {
               ? action.question.trim()
               : p.question,
           edited: true,
+          justUpdated: false,
           checks: [
             ...(p.checks || []),
             'Edited by you (no longer the client’s exact wording)',
@@ -204,7 +251,6 @@ export function appReducer(state, action) {
         if (p.id !== action.pointId) return p;
         const topicInfo = TOPIC_MAP[p.topic];
         if (p.status === 'not_applicable') {
-          // Switch back on (fixes W3)
           const hasQuotes = Array.isArray(p.evidence) && p.evidence.length > 0;
           return {
             ...p,
@@ -227,7 +273,11 @@ export function appReducer(state, action) {
 
     case 'DELETE_POINT': {
       const nextPoints = state.points.filter((p) => p.id !== action.pointId);
-      const nextState = pushUndo(state, nextPoints, 'Point deleted. Use Undo to restore.');
+      const nextState = pushUndo(
+        state,
+        nextPoints,
+        'Point deleted. Use Undo to restore.'
+      );
       return {
         ...nextState,
         selectedPointId:
@@ -268,14 +318,179 @@ export function appReducer(state, action) {
       );
     }
 
+    case 'REPLY_START':
+      return {
+        ...state,
+        replyLoading: true,
+        replyError: null,
+      };
+
+    case 'REPLY_PREVIEW':
+      return {
+        ...state,
+        replyLoading: false,
+        replyError: null,
+        pendingReply: {
+          replyText: action.replyText,
+          replyNumber: action.replyNumber,
+          changes: action.changes,
+        },
+      };
+
+    case 'REPLY_NO_CHANGES':
+      return {
+        ...state,
+        replyLoading: false,
+        replyError: null,
+        pendingReply: null,
+        toast: 'No new project details or answers were found in that reply.',
+      };
+
+    case 'REPLY_ERROR':
+      return {
+        ...state,
+        replyLoading: false,
+        replyError:
+          action.message ||
+          'Could not check the client reply right now. Your current brief is untouched.',
+      };
+
+    case 'CANCEL_REPLY_PREVIEW':
+      return {
+        ...state,
+        pendingReply: null,
+        replyError: null,
+      };
+
+    case 'APPLY_REPLY_CHANGES': {
+      const pending = state.pendingReply;
+      const selectedChanges = Array.isArray(action.selectedChanges)
+        ? action.selectedChanges
+        : [];
+      if (!pending || selectedChanges.length === 0) {
+        return { ...state, pendingReply: null };
+      }
+
+      const replyEntry = {
+        id: `reply-${pending.replyNumber}`,
+        number: pending.replyNumber,
+        text: pending.replyText,
+      };
+
+      // Clear previous "Updated" badges so only newly merged cards stand out.
+      let nextPoints = state.points.map((p) =>
+        p.justUpdated ? { ...p, justUpdated: false } : p
+      );
+
+      let resolvedCount = 0;
+      let addedCount = 0;
+      let conflictCount = 0;
+      const topicsNewlyCovered = new Set();
+
+      for (const change of selectedChanges) {
+        if (change.type === 'resolve' && change.targetId) {
+          resolvedCount += 1;
+          nextPoints = nextPoints.map((p) => {
+            if (p.id !== change.targetId) return p;
+            return {
+              ...p,
+              kind: change.newPoint.kind || p.kind,
+              statement: change.newPoint.statement,
+              status: change.newPoint.status,
+              evidence: change.newPoint.evidence,
+              reason: change.newPoint.reason,
+              question: change.newPoint.question,
+              blocks: change.newPoint.blocks || p.blocks,
+              origin: 'ai',
+              edited: false,
+              approvedByUser: false,
+              isConflict: false,
+              justUpdated: true,
+              checks: [
+                ...(change.newPoint.checks || []),
+                `Updated from client reply #${pending.replyNumber}`,
+              ],
+            };
+          });
+        } else if (change.type === 'conflict' && change.targetId) {
+          conflictCount += 1;
+          nextPoints = nextPoints.map((p) => {
+            if (p.id !== change.targetId) return p;
+            const mergedEvidence = [
+              ...(Array.isArray(p.evidence) ? p.evidence : []),
+              ...(Array.isArray(change.newPoint.evidence)
+                ? change.newPoint.evidence
+                : []),
+            ];
+            return {
+              ...p,
+              status: 'unclear',
+              statement: `Conflict: "${p.statement}" vs "${change.newPoint.statement}"`,
+              evidence: mergedEvidence,
+              reason:
+                change.newPoint.reason ||
+                `Client reply #${pending.replyNumber} contradicts an earlier confirmed detail.`,
+              question:
+                change.newPoint.question ||
+                `Earlier you mentioned "${p.statement}", and your reply says "${change.newPoint.statement}". Which one should we follow?`,
+              isConflict: true,
+              justUpdated: true,
+              checks: [
+                ...(p.checks || []),
+                ...(change.newPoint.checks || []),
+                `Conflict found in client reply #${pending.replyNumber}`,
+              ],
+            };
+          });
+        } else {
+          addedCount += 1;
+          topicsNewlyCovered.add(change.newPoint.topic);
+          nextPoints = [
+            {
+              ...change.newPoint,
+              justUpdated: true,
+              checks: [
+                ...(change.newPoint.checks || []),
+                `Added from client reply #${pending.replyNumber}`,
+              ],
+            },
+            ...nextPoints,
+          ];
+        }
+      }
+
+      // Remove code-generated "Missing" placeholder cards for topics that just got a new point.
+      if (topicsNewlyCovered.size > 0) {
+        nextPoints = nextPoints.filter(
+          (p) =>
+            !(
+              p.status === 'missing' &&
+              topicsNewlyCovered.has(p.topic) &&
+              p.evidence.length === 0
+            )
+        );
+      }
+
+      const summary = `${resolvedCount} resolved, ${addedCount} new, ${conflictCount} conflict${conflictCount === 1 ? '' : 's'}`;
+
+      return pushUndo(state, nextPoints, `Reply applied: ${summary}.`, {
+        replies: [...state.replies, replyEntry],
+        pendingReply: null,
+        replyError: null,
+        lastMergeSummary: summary,
+      });
+    }
+
     case 'UNDO': {
       if (state.history.length === 0) return state;
       const previous = state.history[state.history.length - 1];
       return {
         ...state,
         points: previous.points,
+        replies: previous.replies || state.replies,
         questionOrder: previous.questionOrder,
         selectedQuestionIds: previous.selectedQuestionIds,
+        lastMergeSummary: previous.lastMergeSummary || '',
         history: state.history.slice(0, -1),
         toast: 'Last change undone.',
       };

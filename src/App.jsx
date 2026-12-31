@@ -1,6 +1,15 @@
-import React, { useReducer, useCallback, useState } from 'react';
+import React, {
+  useReducer,
+  useCallback,
+  useState,
+  useEffect,
+  useRef,
+} from 'react';
 import { appReducer, INITIAL_STATE } from './state/reducer.js';
-import { analyzeProjectRequest } from './api/client.js';
+import {
+  analyzeProjectRequest,
+  analyzeClientReply,
+} from './api/client.js';
 import { rankQuestions } from '../shared/rank.js';
 import Header from './components/Header.jsx';
 import InputPanel from './components/InputPanel.jsx';
@@ -11,16 +20,169 @@ import PointList from './components/PointList.jsx';
 import BriefEditor from './components/BriefEditor.jsx';
 import Checklist from './components/Checklist.jsx';
 import QuestionList from './components/QuestionList.jsx';
+import ReplyPanel from './components/ReplyPanel.jsx';
 import Toast from './components/Toast.jsx';
+
+const DRAFT_KEY = 'briefready_saved_draft_v1';
+const SAVE_ENABLED_KEY = 'briefready_save_enabled_v1';
+
+function hasReadableText(text) {
+  return /[\p{L}\p{N}]/u.test(text || '');
+}
+
+function safeReadStorage(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeWriteStorage(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function safeRemoveStorage(key) {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors in private browsing
+  }
+}
 
 export default function App() {
   const [state, dispatch] = useReducer(appReducer, INITIAL_STATE);
   const [sourceScrollTrigger, setSourceScrollTrigger] = useState(0);
   const [pointScrollTrigger, setPointScrollTrigger] = useState(0);
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false
+  );
+  // Save draft on this device is OFF by default (Section 11)
+  const [saveDraftEnabled, setSaveDraftEnabled] = useState(false);
+  const [pendingReanalyzeText, setPendingReanalyzeText] = useState(null);
+
+  // Refs block rapid double-clicks before React re-renders
+  const analyzeInFlightRef = useRef(false);
+  const replyInFlightRef = useRef(false);
+
   const hasResults = state.points.length > 0;
   const openQuestionsCount = rankQuestions(state.points).all.length;
 
-  const runAnalysis = useCallback(async (rawText) => {
+  // Load saved draft ONLY if the user previously turned the switch ON.
+  useEffect(() => {
+    const enabled = safeReadStorage(SAVE_ENABLED_KEY) === 'true';
+    if (!enabled) return;
+    setSaveDraftEnabled(true);
+    const raw = safeReadStorage(DRAFT_KEY);
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw);
+      dispatch({ type: 'HYDRATE_DRAFT', draft: parsed });
+    } catch {
+      safeRemoveStorage(DRAFT_KEY);
+    }
+  }, []);
+
+  // Persist draft when the switch is ON (wrapped in try/catch).
+  useEffect(() => {
+    if (!saveDraftEnabled) return;
+    const payload = {
+      step: state.step,
+      sendTab: state.sendTab,
+      requestText: state.requestText,
+      analyzedText: state.analyzedText,
+      replies: state.replies,
+      points: state.points,
+      rejected: state.rejected,
+      projectType: state.projectType,
+      detectedLanguage: state.detectedLanguage,
+      mode: state.mode,
+      provider: state.provider,
+      checkedBy: state.checkedBy,
+      notes: state.notes,
+      hasUserEdits: state.hasUserEdits,
+      questionOrder: state.questionOrder,
+      selectedQuestionIds: state.selectedQuestionIds,
+      checkedChecklistIds: state.checkedChecklistIds,
+      customBriefText: state.customBriefText,
+    };
+    safeWriteStorage(DRAFT_KEY, JSON.stringify(payload));
+  }, [
+    saveDraftEnabled,
+    state.step,
+    state.sendTab,
+    state.requestText,
+    state.analyzedText,
+    state.replies,
+    state.points,
+    state.rejected,
+    state.projectType,
+    state.detectedLanguage,
+    state.mode,
+    state.provider,
+    state.checkedBy,
+    state.notes,
+    state.hasUserEdits,
+    state.questionOrder,
+    state.selectedQuestionIds,
+    state.checkedChecklistIds,
+    state.customBriefText,
+  ]);
+
+  // Listen for browser offline/online events (Section 13)
+  useEffect(() => {
+    function handleOffline() {
+      setIsOffline(true);
+    }
+    function handleOnline() {
+      setIsOffline(false);
+    }
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, []);
+
+  function handleToggleSaveDraft(e) {
+    const nextEnabled = e.target.checked;
+    setSaveDraftEnabled(nextEnabled);
+    if (nextEnabled) {
+      const ok = safeWriteStorage(SAVE_ENABLED_KEY, 'true');
+      dispatch({
+        type: 'SHOW_TOAST',
+        message: ok
+          ? 'Draft saving turned on for this device.'
+          : 'Your browser blocked local storage, so draft could not be saved.',
+      });
+    } else {
+      safeRemoveStorage(SAVE_ENABLED_KEY);
+      safeRemoveStorage(DRAFT_KEY);
+      dispatch({
+        type: 'SHOW_TOAST',
+        message: 'Draft saving turned off and saved data cleared.',
+      });
+    }
+  }
+
+  function handleClearSavedDraft() {
+    safeRemoveStorage(DRAFT_KEY);
+    safeRemoveStorage(SAVE_ENABLED_KEY);
+    setSaveDraftEnabled(false);
+    setPendingReanalyzeText(null);
+    dispatch({ type: 'RESET_ALL' });
+    dispatch({ type: 'SHOW_TOAST', message: 'Draft cleared.' });
+  }
+
+  const executeAnalysis = useCallback(async (rawText) => {
+    if (analyzeInFlightRef.current) return;
+
     const text = typeof rawText === 'string' ? rawText : '';
     const trimmed = text.trim();
 
@@ -29,6 +191,16 @@ export default function App() {
         type: 'ANALYZE_ERROR',
         code: 'EMPTY_INPUT',
         message: 'Please paste a client project request first.',
+      });
+      return;
+    }
+
+    if (!hasReadableText(trimmed)) {
+      dispatch({
+        type: 'ANALYZE_ERROR',
+        code: 'TOO_SHORT',
+        message:
+          'Please paste a project request with words, not only emojis or symbols.',
       });
       return;
     }
@@ -53,6 +225,7 @@ export default function App() {
       return;
     }
 
+    analyzeInFlightRef.current = true;
     dispatch({ type: 'ANALYZE_START' });
 
     try {
@@ -70,12 +243,70 @@ export default function App() {
           err?.message ||
           'Something went wrong while analysing the request. Please try again.',
       });
+    } finally {
+      analyzeInFlightRef.current = false;
     }
   }, []);
 
+  // Edge case: ask before discarding user edits or merged replies when re-analysing.
+  function requestAnalysis(rawText) {
+    const hasUnsavedWork =
+      hasResults && (state.hasUserEdits || state.replies.length > 0);
+    if (hasUnsavedWork) {
+      setPendingReanalyzeText(rawText);
+      return;
+    }
+    executeAnalysis(rawText);
+  }
+
   function handleRunExample(exampleText) {
     dispatch({ type: 'SET_REQUEST_TEXT', text: exampleText });
-    runAnalysis(exampleText);
+    requestAnalysis(exampleText);
+  }
+
+  async function handleAnalyzeReply(replyText) {
+    if (replyInFlightRef.current) return;
+    const trimmed = (replyText || '').trim();
+    if (!trimmed || !hasReadableText(trimmed)) {
+      dispatch({
+        type: 'REPLY_ERROR',
+        message: 'Please paste the client reply with words, not only emojis.',
+      });
+      return;
+    }
+
+    replyInFlightRef.current = true;
+    dispatch({ type: 'REPLY_START' });
+    const nextReplyNumber = state.replies.length + 1;
+
+    try {
+      const res = await analyzeClientReply({
+        originalText: state.analyzedText,
+        replyText,
+        replyNumber: nextReplyNumber,
+        points: state.points,
+      });
+
+      if (!Array.isArray(res.changes) || res.changes.length === 0) {
+        dispatch({ type: 'REPLY_NO_CHANGES' });
+      } else {
+        dispatch({
+          type: 'REPLY_PREVIEW',
+          replyText,
+          replyNumber: nextReplyNumber,
+          changes: res.changes,
+        });
+      }
+    } catch (err) {
+      dispatch({
+        type: 'REPLY_ERROR',
+        message:
+          err?.message ||
+          'AI could not check the reply right now. Your current points are safe.',
+      });
+    } finally {
+      replyInFlightRef.current = false;
+    }
   }
 
   function handleSelectPoint(pointId) {
@@ -119,6 +350,10 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link no-print">
+        Skip to main content
+      </a>
+
       <div className="no-print">
         <Header
           currentStep={state.step}
@@ -127,11 +362,73 @@ export default function App() {
         />
       </div>
 
-      <main className="container main-content">
+      <div className="draft-bar no-print">
+        <div className="container draft-bar-inner">
+          <label className="draft-switch-label">
+            <input
+              type="checkbox"
+              checked={saveDraftEnabled}
+              onChange={handleToggleSaveDraft}
+            />
+            <span>Save draft on this device</span>
+          </label>
+
+          {(saveDraftEnabled || hasResults || state.requestText.length > 0) && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={handleClearSavedDraft}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+
+      <main id="main-content" className="container main-content">
+        {isOffline && (
+          <div className="warning-banner no-print" role="alert">
+            You are offline. You can still edit and copy your current brief,
+            but analysing a new request needs an internet connection.
+          </div>
+        )}
+
+        {pendingReanalyzeText !== null && (
+          <div className="confirm-banner no-print" role="alertdialog" aria-labelledby="discard-title">
+            <div>
+              <strong id="discard-title">Discard your current edits?</strong>
+              <p className="muted-text">
+                You have edited points or merged client replies. Analysing new
+                text will replace your current brief.
+              </p>
+            </div>
+            <div className="inline-edit-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  const nextText = pendingReanalyzeText;
+                  setPendingReanalyzeText(null);
+                  executeAnalysis(nextText);
+                }}
+              >
+                Discard edits and analyse
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setPendingReanalyzeText(null)}
+              >
+                Keep my edits
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="no-print">
           <ErrorBanner
             error={state.error}
-            onRetry={() => runAnalysis(state.requestText)}
+            onRetry={() => executeAnalysis(state.requestText)}
             onDismiss={() => dispatch({ type: 'CLEAR_ERROR' })}
           />
         </div>
@@ -158,7 +455,7 @@ export default function App() {
             value={state.requestText}
             loading={state.loading}
             onChange={(text) => dispatch({ type: 'SET_REQUEST_TEXT', text })}
-            onAnalyze={runAnalysis}
+            onAnalyze={requestAnalysis}
             onRunExample={handleRunExample}
             onRedactNotice={(message) =>
               dispatch({ type: 'SHOW_TOAST', message })
@@ -301,7 +598,17 @@ export default function App() {
               />
             </div>
 
-            <div className="send-tabs no-print" role="tablist" aria-label="Output views">
+            {state.mode === 'basic' && (
+              <div className="warning-banner no-print" role="status">
+                Basic mode: AI is unavailable, please check every point.
+              </div>
+            )}
+
+            <div
+              className="send-tabs no-print"
+              role="tablist"
+              aria-label="Output views"
+            >
               <button
                 type="button"
                 role="tab"
@@ -379,6 +686,23 @@ export default function App() {
                 }
               />
             )}
+
+            <ReplyPanel
+              replyLoading={state.replyLoading}
+              replyError={state.replyError}
+              pendingReply={state.pendingReply}
+              lastMergeSummary={state.lastMergeSummary}
+              canUndo={state.history.length > 0}
+              onAnalyzeReply={handleAnalyzeReply}
+              onApplyReply={(selectedChanges) =>
+                dispatch({ type: 'APPLY_REPLY_CHANGES', selectedChanges })
+              }
+              onCancelPreview={() =>
+                dispatch({ type: 'CANCEL_REPLY_PREVIEW' })
+              }
+              onUndo={() => dispatch({ type: 'UNDO' })}
+              onGoToReview={() => dispatch({ type: 'SET_STEP', step: 2 })}
+            />
 
             <div className="stage-actions no-print">
               <button
