@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment variables (keep API keys out of git)
+.env
+.env.local
+.env.*.local
+
+# Vercel and OS files
+.vercel/
+.DS_Store
+Thumbs.db
