@@ -9,21 +9,64 @@ const STATUS_META = {
   not_applicable: { icon: '–', label: 'Not applicable', className: 'badge-na' },
 };
 
-export default function PointCard({ point, isSelected, onSelect }) {
+export default function PointCard({
+  point,
+  isSelected,
+  onSelect,
+  onEdit,
+  onApprove,
+  onToggleNA,
+  onDelete,
+}) {
   const [showWhy, setShowWhy] = useState(false);
-  const statusInfo = STATUS_META[point.status] || STATUS_META.unclear;
+  const [isEditing, setIsEditing] = useState(false);
+  const [draftStatement, setDraftStatement] = useState(point.statement);
+  const [draftQuestion, setDraftQuestion] = useState(point.question || '');
+
+  const baseStatus = STATUS_META[point.status] || STATUS_META.unclear;
+  // W11: Never show user-edited, user-added, or user-approved points as client-confirmed.
+  let badgeLabel = baseStatus.label;
+  let badgeClass = baseStatus.className;
+  if (point.status === 'confirmed') {
+    if (point.origin === 'user') {
+      badgeLabel = 'Added by you';
+      badgeClass = 'badge-user';
+    } else if (point.approvedByUser) {
+      badgeLabel = 'Approved by you';
+      badgeClass = 'badge-user';
+    } else if (point.edited) {
+      badgeLabel = 'Edited by you';
+      badgeClass = 'badge-user';
+    }
+  }
+
   const topicLabel = TOPIC_MAP[point.topic]?.label || point.topic;
   const hasEvidence = Array.isArray(point.evidence) && point.evidence.length > 0;
   const hasChecks = Array.isArray(point.checks) && point.checks.length > 0;
   const hasWhyDetails = Boolean(point.reason || hasChecks);
 
   function handleKeyDown(e) {
+    if (isEditing) return;
     if (e.key === 'Enter' || e.key === ' ') {
-      // Ignore keys pressed inside inner buttons
-      if (e.target.closest('button')) return;
+      if (e.target.closest('button, input, textarea')) return;
       e.preventDefault();
       onSelect(point.id);
     }
+  }
+
+  function startEdit(e) {
+    e.stopPropagation();
+    setDraftStatement(point.statement);
+    setDraftQuestion(point.question || '');
+    setIsEditing(true);
+  }
+
+  function saveEdit(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!draftStatement.trim()) return;
+    onEdit(point.id, draftStatement, draftQuestion);
+    setIsEditing(false);
   }
 
   return (
@@ -33,20 +76,23 @@ export default function PointCard({ point, isSelected, onSelect }) {
       tabIndex={0}
       role="button"
       aria-pressed={isSelected}
-      onClick={() => onSelect(point.id)}
+      onClick={() => {
+        if (!isEditing) onSelect(point.id);
+      }}
       onKeyDown={handleKeyDown}
     >
       <div className="point-card-top">
-        <span className={`status-badge ${statusInfo.className}`}>
-          <span aria-hidden="true">{statusInfo.icon}</span>
-          <span>{statusInfo.label}</span>
+        <span className={`status-badge ${badgeClass}`}>
+          <span aria-hidden="true">{baseStatus.icon}</span>
+          <span>{badgeLabel}</span>
         </span>
 
         <span className="topic-chip">{topicLabel}</span>
 
-        {point.edited && <span className="meta-chip">Edited by you</span>}
-        {point.approvedByUser && (
-          <span className="meta-chip">Approved by you</span>
+        {point.isConflict && <span className="conflict-chip">Conflict</span>}
+        {point.justUpdated && <span className="updated-chip">Updated</span>}
+        {point.edited && point.status !== 'confirmed' && (
+          <span className="meta-chip">Edited by you</span>
         )}
         {hasEvidence && (
           <span className="proof-hint-chip">
@@ -55,7 +101,57 @@ export default function PointCard({ point, isSelected, onSelect }) {
         )}
       </div>
 
-      <p className="point-statement">{point.statement}</p>
+      {isEditing ? (
+        <form
+          className="inline-edit-form"
+          onSubmit={saveEdit}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <label className="small-label" htmlFor={`edit-stmt-${point.id}`}>
+            Statement
+          </label>
+          <textarea
+            id={`edit-stmt-${point.id}`}
+            className="inline-textarea"
+            rows={2}
+            value={draftStatement}
+            onChange={(e) => setDraftStatement(e.target.value)}
+          />
+
+          {(point.status === 'unclear' || point.status === 'missing') && (
+            <>
+              <label className="small-label" htmlFor={`edit-q-${point.id}`}>
+                Question for client
+              </label>
+              <input
+                id={`edit-q-${point.id}`}
+                type="text"
+                className="inline-input"
+                value={draftQuestion}
+                onChange={(e) => setDraftQuestion(e.target.value)}
+              />
+            </>
+          )}
+
+          <div className="inline-edit-actions">
+            <button type="submit" className="btn btn-primary btn-sm">
+              Save edit
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsEditing(false);
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : (
+        <p className="point-statement">{point.statement}</p>
+      )}
 
       {hasEvidence && (
         <div className="point-quotes">
@@ -73,7 +169,8 @@ export default function PointCard({ point, isSelected, onSelect }) {
         </div>
       )}
 
-      {(point.status === 'unclear' || point.status === 'missing') &&
+      {!isEditing &&
+        (point.status === 'unclear' || point.status === 'missing') &&
         point.question && (
           <div className="point-question">
             <span className="point-question-label">Ask client:</span>{' '}
@@ -81,35 +178,64 @@ export default function PointCard({ point, isSelected, onSelect }) {
           </div>
         )}
 
-      {hasWhyDetails && (
-        <div className="point-footer">
+      <div className="point-actions-bar" onClick={(e) => e.stopPropagation()}>
+        {!isEditing && (
+          <button type="button" className="action-link" onClick={startEdit}>
+            Edit
+          </button>
+        )}
+
+        {point.status === 'unclear' && (
           <button
             type="button"
-            className="why-toggle"
+            className="action-link action-approve"
+            onClick={() => onApprove(point.id)}
+          >
+            Approve
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="action-link"
+          onClick={() => onToggleNA(point.id)}
+        >
+          {point.status === 'not_applicable' ? 'Switch back on' : 'Mark N/A'}
+        </button>
+
+        <button
+          type="button"
+          className="action-link action-delete"
+          onClick={() => onDelete(point.id)}
+        >
+          Delete
+        </button>
+
+        {hasWhyDetails && (
+          <button
+            type="button"
+            className="action-link why-right"
             aria-expanded={showWhy}
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowWhy((prev) => !prev);
-            }}
+            onClick={() => setShowWhy((prev) => !prev)}
           >
             {showWhy ? 'Hide why' : 'Why?'}
           </button>
+        )}
+      </div>
 
-          {showWhy && (
-            <div className="why-panel" onClick={(e) => e.stopPropagation()}>
-              {point.reason && (
-                <p className="why-reason">
-                  <strong>Reason:</strong> {point.reason}
-                </p>
-              )}
-              {hasChecks && (
-                <ul className="why-checks">
-                  {point.checks.map((note, idx) => (
-                    <li key={idx}>{note}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
+      {showWhy && hasWhyDetails && (
+        <div className="why-panel" onClick={(e) => e.stopPropagation()}>
+          {point.reason && (
+            <p className="why-reason">
+              <strong>Reason:</strong> {point.reason}
+            </p>
+          )}
+          {hasChecks && (
+            <ul className="why-checks">
+              {point.checks.map((note, idx) => (
+                <li key={idx}>{note}</li>
+              ))}
+            </ul>
           )}
         </div>
       )}

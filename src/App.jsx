@@ -1,12 +1,16 @@
 import React, { useReducer, useCallback, useState } from 'react';
 import { appReducer, INITIAL_STATE } from './state/reducer.js';
 import { analyzeProjectRequest } from './api/client.js';
+import { rankQuestions } from '../shared/rank.js';
 import Header from './components/Header.jsx';
 import InputPanel from './components/InputPanel.jsx';
 import ErrorBanner from './components/ErrorBanner.jsx';
 import ReadinessBar from './components/ReadinessBar.jsx';
 import SourcePanel from './components/SourcePanel.jsx';
 import PointList from './components/PointList.jsx';
+import BriefEditor from './components/BriefEditor.jsx';
+import Checklist from './components/Checklist.jsx';
+import QuestionList from './components/QuestionList.jsx';
 import Toast from './components/Toast.jsx';
 
 export default function App() {
@@ -14,6 +18,7 @@ export default function App() {
   const [sourceScrollTrigger, setSourceScrollTrigger] = useState(0);
   const [pointScrollTrigger, setPointScrollTrigger] = useState(0);
   const hasResults = state.points.length > 0;
+  const openQuestionsCount = rankQuestions(state.points).all.length;
 
   const runAnalysis = useCallback(async (rawText) => {
     const text = typeof rawText === 'string' ? rawText : '';
@@ -73,7 +78,6 @@ export default function App() {
     runAnalysis(exampleText);
   }
 
-  // Clicking a PointCard highlights its phrase in SourcePanel and switches to Original on mobile.
   function handleSelectPoint(pointId) {
     dispatch({ type: 'SELECT_POINT', pointId });
     setSourceScrollTrigger((n) => n + 1);
@@ -92,7 +96,6 @@ export default function App() {
     }
   }
 
-  // Clicking a highlighted quote in SourcePanel selects and scrolls to the linked PointCard.
   function handleSelectPointFromSource(pointId) {
     const target = state.points.find((p) => p.id === pointId);
     if (target && state.filter !== 'all' && target.status !== state.filter) {
@@ -116,18 +119,22 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <Header
-        currentStep={state.step}
-        hasResults={hasResults}
-        onStepChange={(step) => dispatch({ type: 'SET_STEP', step })}
-      />
+      <div className="no-print">
+        <Header
+          currentStep={state.step}
+          hasResults={hasResults}
+          onStepChange={(step) => dispatch({ type: 'SET_STEP', step })}
+        />
+      </div>
 
       <main className="container main-content">
-        <ErrorBanner
-          error={state.error}
-          onRetry={() => runAnalysis(state.requestText)}
-          onDismiss={() => dispatch({ type: 'CLEAR_ERROR' })}
-        />
+        <div className="no-print">
+          <ErrorBanner
+            error={state.error}
+            onRetry={() => runAnalysis(state.requestText)}
+            onDismiss={() => dispatch({ type: 'CLEAR_ERROR' })}
+          />
+        </div>
 
         {state.loading && (
           <section
@@ -236,10 +243,27 @@ export default function App() {
                   filter={state.filter}
                   selectedPointId={state.selectedPointId}
                   pointScrollTrigger={pointScrollTrigger}
+                  canUndo={state.history.length > 0}
                   onFilterChange={(filter) =>
                     dispatch({ type: 'SET_FILTER', filter })
                   }
                   onSelectPoint={handleSelectPoint}
+                  onEditPoint={(pointId, statement, question) =>
+                    dispatch({ type: 'EDIT_POINT', pointId, statement, question })
+                  }
+                  onApprovePoint={(pointId) =>
+                    dispatch({ type: 'APPROVE_POINT', pointId })
+                  }
+                  onToggleNA={(pointId) =>
+                    dispatch({ type: 'TOGGLE_NOT_APPLICABLE', pointId })
+                  }
+                  onDeletePoint={(pointId) =>
+                    dispatch({ type: 'DELETE_POINT', pointId })
+                  }
+                  onAddPoint={(payload) =>
+                    dispatch({ type: 'ADD_USER_POINT', ...payload })
+                  }
+                  onUndo={() => dispatch({ type: 'UNDO' })}
                 />
               </div>
             </div>
@@ -264,14 +288,99 @@ export default function App() {
         )}
 
         {state.step === 3 && !state.loading && hasResults && (
-          <section className="card">
-            <h2>Step 3: Brief, Checklist, and Questions</h2>
-            <p className="muted-text">
-              Your verified points are ready. In Phases 5, 6, and 7 we will add
-              the editable Brief, Checklist, ranked Client Questions with copy
-              buttons, and Reply Merge here.
-            </p>
-            <div className="stage-actions">
+          <div className="send-stage">
+            <div className="no-print">
+              <ReadinessBar
+                points={state.points}
+                projectType={state.projectType}
+                detectedLanguage={state.detectedLanguage}
+                mode={state.mode}
+                provider={state.provider}
+                checkedBy={state.checkedBy}
+                notes={state.notes}
+              />
+            </div>
+
+            <div className="send-tabs no-print" role="tablist" aria-label="Output views">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={state.sendTab === 'brief'}
+                className={`tab-btn ${state.sendTab === 'brief' ? 'tab-btn-active' : ''}`}
+                onClick={() => dispatch({ type: 'SET_SEND_TAB', tab: 'brief' })}
+              >
+                Brief
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={state.sendTab === 'checklist'}
+                className={`tab-btn ${state.sendTab === 'checklist' ? 'tab-btn-active' : ''}`}
+                onClick={() =>
+                  dispatch({ type: 'SET_SEND_TAB', tab: 'checklist' })
+                }
+              >
+                Checklist
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={state.sendTab === 'questions'}
+                className={`tab-btn ${state.sendTab === 'questions' ? 'tab-btn-active' : ''}`}
+                onClick={() =>
+                  dispatch({ type: 'SET_SEND_TAB', tab: 'questions' })
+                }
+              >
+                Questions ({openQuestionsCount})
+              </button>
+            </div>
+
+            {state.sendTab === 'brief' && (
+              <BriefEditor
+                points={state.points}
+                projectType={state.projectType}
+                customBriefText={state.customBriefText}
+                onSetCustomBrief={(text) =>
+                  dispatch({ type: 'SET_CUSTOM_BRIEF', text })
+                }
+                onNotify={(message) =>
+                  dispatch({ type: 'SHOW_TOAST', message })
+                }
+              />
+            )}
+
+            {state.sendTab === 'checklist' && (
+              <Checklist
+                points={state.points}
+                checkedIds={state.checkedChecklistIds}
+                onToggleItem={(itemId) =>
+                  dispatch({ type: 'TOGGLE_CHECKLIST_ITEM', itemId })
+                }
+              />
+            )}
+
+            {state.sendTab === 'questions' && (
+              <QuestionList
+                points={state.points}
+                projectType={state.projectType}
+                questionOrder={state.questionOrder}
+                selectedQuestionIds={state.selectedQuestionIds}
+                onToggleSelect={(pointId) =>
+                  dispatch({ type: 'TOGGLE_QUESTION_SELECT', pointId })
+                }
+                onEditQuestion={(pointId, question) =>
+                  dispatch({ type: 'EDIT_QUESTION_TEXT', pointId, question })
+                }
+                onMoveQuestion={(pointId, direction) =>
+                  dispatch({ type: 'MOVE_QUESTION', pointId, direction })
+                }
+                onNotify={(message) =>
+                  dispatch({ type: 'SHOW_TOAST', message })
+                }
+              />
+            )}
+
+            <div className="stage-actions no-print">
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -279,15 +388,26 @@ export default function App() {
               >
                 &larr; Back to Review
               </button>
+              {state.history.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => dispatch({ type: 'UNDO' })}
+                >
+                  Undo last edit
+                </button>
+              )}
             </div>
-          </section>
+          </div>
         )}
       </main>
 
-      <Toast
-        message={state.toast}
-        onDismiss={() => dispatch({ type: 'CLEAR_TOAST' })}
-      />
+      <div className="no-print">
+        <Toast
+          message={state.toast}
+          onDismiss={() => dispatch({ type: 'CLEAR_TOAST' })}
+        />
+      </div>
     </div>
   );
 }

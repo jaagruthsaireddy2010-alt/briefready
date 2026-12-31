@@ -30,4 +30,9 @@
 ## Phase 4 — Improvement 1: Proof Highlighting
 - Added `buildHighlightSegments` in `shared/normalize.js` to split overlapping quote ranges cleanly without dropping characters, with unit tests in `tests/normalize.test.js`.
 - Upgraded `SourcePanel` to render interactive `<mark>` highlights in pure React (never `dangerouslySetInnerHTML`) matching Confirmed/Unclear status colours, with support for client replies.
-- Wired two-way selection and smooth scroll-into-view between `PointCard` and `SourcePanel` (including keyboard Enter/Space, auto-clearing filters when a hidden highlight is clicked, and mobile tab switching with a Back button).
+- Wired two-way selection and smooth scroll-into-view between `PointCard` and `SourcePanel`.
+
+## Phases 5 & 6 — Editing, Brief & Checklist, Export, and Improvement 3 (Blocker Ranking UI)
+- Added full point editing in `PointCard` and `PointList`: inline statement/question edit (marked "Edited by you", never client-confirmed), Approve ("Approved by you"), Mark N/A / Switch back on, Delete, Add my own point, and Undo history.
+- Built Step 3 Send view with `BriefEditor` (editable code-generated brief, Copy brief with manual clipboard fallback, Download `.md`, and Save as PDF print stylesheet) and `Checklist` (confirmed deliverables/features only).
+- Built `QuestionList` (Improvement 3): code-ranked Top 5 under "Ask these now" with blocker tags, collapsed "Can wait", checkboxes, inline edit, up/down reorder, polite WhatsApp/email preview, and "Ready to start" empty state.
