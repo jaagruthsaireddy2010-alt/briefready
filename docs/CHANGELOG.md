@@ -20,6 +20,7 @@
 - Created the single `/api/analyze` serverless function (`api/analyze.js`) supporting `analyze` and `reply` modes with input validation and friendly error codes.
 - Added local Vite `/api/analyze` middleware in `vite.config.js` so local dev runs the exact same handler and keeps API keys server-side only.
 - Added `vercel.json` with a 60-second function duration limit.
+- Refined `VERIFY_SYSTEM_PROMPT` after live testing so clear client request phrasing ("Need online ordering") passes V6 cleanly while negations and hedging stay blocked.
 
 ## Phase 3 — Paste Screen, Results View, Point Cards, Readiness Bar, and Error Handling
 - Added browser API client (`src/api/client.js`) and `useReducer` state management (`src/state/reducer.js`).
@@ -42,3 +43,8 @@
 - Built `ReplyPanel` and `ChangePreview` (Improvement 2): previews Resolved, New, and side-by-side Conflicts with checkboxes (conflicts and changes to user-edited points start unchecked), marks merged cards "Updated", highlights reply quotes in `SourcePanel`, and supports full Undo.
 - Added optional "Save draft on this device" switch (OFF by default, wrapped in `try/catch`, with Clear button).
 - Added edge-case guards: emoji-only input rejection, double-click lock, edit-discard confirmation before re-analysing, offline warning banner, skip-to-content link, and 360px mobile overflow polish.
+
+## Phase 10 — Documentation, Demo Script, and Final Release
+- Completed `README.md` with setup, commands, AI/template disclosures, libraries, limitations, and roadmap.
+- Added `docs/ARCHITECTURE.md`, `docs/EXPLAIN.md` (1-line file map + 20 judge Q&As), `docs/TESTING.md` (T1–T11 manual sheet), `docs/USER_FEEDBACK.md` (5-tester form), `docs/RESPONSIBLE_DESIGN.md`, and `docs/DEMO_AND_SLIDES.md` (6-slide outline + 2-minute demo script).
+- Ran final security check confirming `.env` and API keys are absent from Git history and browser bundle.
